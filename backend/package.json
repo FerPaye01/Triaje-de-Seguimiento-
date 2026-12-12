@@ -1,0 +1,12 @@
+﻿{
+  "name": "triaje-analitica-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Backend (Lambda api monolith) for Triaje y Analitica Operativa",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "license": "MIT"
+}
+

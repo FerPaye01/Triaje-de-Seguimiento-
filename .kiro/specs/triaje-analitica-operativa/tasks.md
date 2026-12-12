@@ -157,7 +157,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     - **Estimación:** 2 h.
 
 - [ ] 5. (P3) analyticsModule — indicadores (PUEDE EMPEZAR EN PARALELO con datos simulados, Req 13.4)
-  - [ ] 5.1 Lógica pura de las 4 fórmulas sobre listas simuladas (sin AWS)
+  - [x] 5.1 Lógica pura de las 4 fórmulas sobre listas simuladas (sin AWS)
     - Ordenar eventos por `occurredAt` asc (desempate `eventId`). Implementar: Req5 ventanas deslizantes 20 min con >3 `caseId` distintos en `context_switch` (excluir `case_created`); Req6 bloques de `subtask_completed` consecutivos mismo `caseId` sin `context_switch` intermedio (focusBlocks + subtasksInBlocks); Req7 resolved vs stalled con `now` inyectado y umbral configurable (exponer `thresholdMinutes`); Req8 convertir UTC→`America/Bogota` y agrupar por `hourLocal` (0–23) con conteo. Marcar `insufficientData` cuando no basten los eventos.
     - **Entregable:** funciones puras que pasan los ejemplos de los requisitos con datos mock.
     - **Aceptación:** _Req 5.1–5.4, 6.1–6.4, 7.1–7.4, 8.1–8.3, 12.4_.
@@ -165,7 +165,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     - **Estimación:** 6 h (lógica de ventanas/zona horaria es la más propensa a errores sutiles).
     - ⚠️ _Riesgo:_ conversión de zona horaria y bordes de ventana deslizante; apoyarse en los ejemplos del requisito como casos de prueba.
 
-  - [ ]* 5.2 Pruebas unitarias deterministas de las fórmulas (OBLIGATORIAS en espíritu; marcadas opcionales por ser sub-tarea de test)
+  - [x]* 5.2 Pruebas unitarias deterministas de las fórmulas (OBLIGATORIAS en espíritu; marcadas opcionales por ser sub-tarea de test)
     - Req5: 4 casos distintos en 18 min → ≥1; 3 casos en 10 min → 0; 5 eventos mismo caso → 0; solo `case_created` → 0. Req6: AAA → 1 bloque/3 subtareas; A-switch-A → 0; A-B → 0. Req7 (umbral 20): open 25 min → estancado; open 5 min → no; resolved 60 min → resuelto. Req8: `2026-12-13T02:30:00Z` → franja 21; 3 eventos 21:00–21:59 local → franja 21 count 3.
     - **Aceptación:** _Req 5/6/7/8 (ejemplos); 13.4_.
     - **Dependencias:** 5.1.
