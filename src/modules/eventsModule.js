@@ -1,8 +1,12 @@
-const { ok, fail } = require('../http');
+const { ok, fail, parseJsonBody } = require('../http');
 
 async function ingest(event, store, ctx) {
   try {
-    const body = event?.body ? JSON.parse(event.body) : {};
+    const parsed = parseJsonBody(event);
+    if (!parsed.ok) {
+      return fail(400, 'VALIDATION_ERROR', parsed.error);
+    }
+    const body = parsed.value;
     const { eventId, eventType, userId, caseId, sessionId, occurredAt } = body;
 
     // Validaciones básicas

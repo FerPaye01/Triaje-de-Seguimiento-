@@ -26,11 +26,13 @@ function stripKeys(item) {
   return rest;
 }
 
-function createDynamoStore({ tableName, region }) {
-  const rawClient = new DynamoDBClient({ region });
-  const docClient = DynamoDBDocumentClient.from(rawClient, {
-    marshallOptions: { removeUndefinedValues: true },
-  });
+function createDynamoStore({ tableName, region, docClient: injectedDocClient } = {}) {
+  // docClient inyectable SOLO para pruebas locales (evita tocar AWS). En produccion no se pasa
+  // y se crea el cliente real; el comportamiento por defecto no cambia.
+  const docClient = injectedDocClient || DynamoDBDocumentClient.from(
+    new DynamoDBClient({ region }),
+    { marshallOptions: { removeUndefinedValues: true } }
+  );
 
   async function putCase(caseItem) {
     const item = {
@@ -47,6 +49,33 @@ function createDynamoStore({ tableName, region }) {
     );
 
     return stripKeys(item);
+  }
+
+  // Crea el Case y su evento case_created en UNA transaccion (todo-o-nada), de modo que un
+  // caso nunca quede persistido sin su evento de creacion. Ambos Put con attribute_not_exists(SK)
+  // para idempotencia. Mismo patron que completeSubtaskAtomic.
+  async function createCaseWithEventAtomic(caseItem, eventItem) {
+    const caseEntry = {
+      PK: userPk(caseItem.userId),
+      SK: caseSk(caseItem.caseId),
+      ...caseItem,
+    };
+    const eventEntry = {
+      PK: userPk(eventItem.userId),
+      SK: eventSk(eventItem.eventId),
+      ...eventItem,
+    };
+
+    await docClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          { Put: { TableName: tableName, Item: caseEntry, ConditionExpression: 'attribute_not_exists(SK)' } },
+          { Put: { TableName: tableName, Item: eventEntry, ConditionExpression: 'attribute_not_exists(SK)' } },
+        ],
+      })
+    );
+
+    return stripKeys(caseEntry);
   }
 
   async function getCase(userId, caseId) {
@@ -261,6 +290,7 @@ function createDynamoStore({ tableName, region }) {
 
   return {
     putCase,
+    createCaseWithEventAtomic,
     getCase,
     queryCases,
     updateCase,

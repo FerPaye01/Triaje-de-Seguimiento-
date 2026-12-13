@@ -1,9 +1,12 @@
-const { ok, fail } = require('../http');
+const { ok, fail, parseJsonBody } = require('../http');
 
 async function create(event, store, ctx) {
   try {
-    const body = event?.body ? JSON.parse(event.body) : {};
-    const note = (body.note || '').trim();
+    const parsed = parseJsonBody(event);
+    if (!parsed.ok) {
+      return fail(400, 'VALIDATION_ERROR', parsed.error);
+    }
+    const note = (parsed.value.note || '').trim();
 
     if (!note) {
       return fail(400, 'VALIDATION_ERROR', 'note is required', 'note');
@@ -25,18 +28,19 @@ async function create(event, store, ctx) {
       updatedAt: now,
     };
 
-    await store.putCase(caseItem);
-
-    // Emitir event case_created internamente (idempotente)
+    // Persistir el Case y emitir case_created de forma ATOMICA (todo-o-nada): un caso nunca
+    // queda sin su evento de creacion. eventId determinista -> idempotente.
     const eventId = `evt-${caseId}-created`;
-    await store.putEvent({
+    const eventItem = {
       eventId,
       eventType: 'case_created',
       userId,
       caseId,
       occurredAt: now,
       sessionId: event?.headers?.['x-session-id'] || null,
-    });
+    };
+
+    await store.createCaseWithEventAtomic(caseItem, eventItem);
 
     return ok(caseItem, 201);
   } catch (err) {
@@ -88,8 +92,11 @@ async function update(event, store, ctx) {
       return fail(400, 'VALIDATION_ERROR', 'caseId is required');
     }
 
-    const body = event?.body ? JSON.parse(event.body) : {};
-    const { status, subtaskId, done } = body;
+    const parsed = parseJsonBody(event);
+    if (!parsed.ok) {
+      return fail(400, 'VALIDATION_ERROR', parsed.error);
+    }
+    const { status, subtaskId, done } = parsed.value;
 
     // Verificar que el caso existe
     const existingCase = await store.getCase(ctx.demoUserId, caseId);

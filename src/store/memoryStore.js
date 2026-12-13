@@ -28,6 +28,21 @@ function createMemoryStore(seed = {}) {
     return clone(copy);
   }
 
+  // Crea Case + evento case_created de forma todo-o-nada (espejo de la transaccion DynamoDB).
+  // Si setFailNextTransaction esta armado, no aplica NINGUNA escritura (simula fallo atomico).
+  async function createCaseWithEventAtomic(caseItem, eventItem) {
+    if (failNextTransactionError) {
+      const err = failNextTransactionError;
+      failNextTransactionError = null;
+      throw err;
+    }
+    const caseCopy = clone(caseItem);
+    const eventCopy = clone(eventItem);
+    cases.set(`${caseCopy.userId}#${caseCopy.caseId}`, caseCopy);
+    events.set(`${eventCopy.userId}#${eventCopy.eventId}`, eventCopy);
+    return clone(caseCopy);
+  }
+
   async function getCase(userId, caseId) {
     const found = cases.get(`${userId}#${caseId}`);
     return found ? clone(found) : null;
@@ -127,6 +142,7 @@ function createMemoryStore(seed = {}) {
 
   return {
     putCase,
+    createCaseWithEventAtomic,
     getCase,
     queryCases,
     updateCase,
