@@ -1,11 +1,16 @@
 const { ok, fail } = require('../http');
-const { zonedTimeToUtc, utcToZonedTime, format } = require('date-fns-tz');
+// date-fns-tz v3 API: fromZonedTime / toZonedTime (reemplazan a zonedTimeToUtc / utcToZonedTime de v2).
+const { fromZonedTime, toZonedTime } = require('date-fns-tz');
 const { isValid, parseISO, differenceInMinutes } = require('date-fns');
 
 async function compute(event, store, ctx) {
   try {
     const userId = ctx.demoUserId;
-    
+
+    // now inyectable: timestamp en milisegundos (epoch). En produccion usa Date.now();
+    // en pruebas se inyecta ctx.now para resultados deterministas. Uso uniforme en todo el modulo.
+    const nowMs = ctx.now != null ? ctx.now : Date.now();
+
     // Obtener casos y eventos
     const cases = await store.queryCases(userId);
     const events = await store.queryEvents(userId);
@@ -17,15 +22,18 @@ async function compute(event, store, ctx) {
       return (a.eventId || '').localeCompare(b.eventId || '');
     });
 
-    // Filtrar solo eventos de hoy para el cálculo (opcional, podría ser todo)
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    // Filtrar solo eventos de hoy para el calculo.
+    // NOTA (Etapa 2 / D1): el corte de dia se calcula aqui con la hora LOCAL DEL SERVIDOR,
+    // no con la zona del usuario. Esto se corrige en la Etapa 2 (limites diarios en zona del
+    // usuario). En Etapa 1 solo hacemos now inyectable y el fix de imports (D6).
+    const nowDate = new Date(nowMs);
+    const todayStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
     const recentEvents = sortedEvents.filter(e => new Date(e.occurredAt) >= todayStart);
 
     // Calcular indicadores
     const contextSwitches = calculateContextSwitches(recentEvents, ctx);
     const focusIndex = calculateFocusIndex(recentEvents, ctx);
-    const resolvedVsStalled = calculateResolvedVsStalled(cases, ctx);
+    const resolvedVsStalled = calculateResolvedVsStalled(cases, ctx, nowMs);
     const hourlyChart = calculateHourlyChart(recentEvents, ctx);
 
     return ok({
@@ -162,9 +170,9 @@ function calculateFocusIndex(events, ctx) {
   }
 }
 
-function calculateResolvedVsStalled(cases, ctx) {
+function calculateResolvedVsStalled(cases, ctx, nowMs) {
   try {
-    const now = new Date();
+    const now = new Date(nowMs != null ? nowMs : Date.now());
     const thresholdMs = ctx.stalledThresholdMinutes * 60000;
 
     let resolved = 0;
@@ -203,7 +211,7 @@ function calculateHourlyChart(events, ctx) {
         const utcDate = parseISO(event.occurredAt);
         if (!isValid(utcDate)) continue;
 
-        const localDate = utcToZonedTime(utcDate, timeZone);
+        const localDate = toZonedTime(utcDate, timeZone);
         const hourLocal = localDate.getHours();
 
         hourlyCounts[hourLocal] = (hourlyCounts[hourLocal] || 0) + 1;
