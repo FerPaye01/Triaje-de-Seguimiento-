@@ -1,0 +1,112 @@
+export type CaseStatus = 'open' | 'resolved';
+
+export type CasePriority = 'High' | 'Medium' | 'Low';
+
+export type LampFilter = 'all' | 'open' | 'stalled' | 'resolved';
+
+export type ActiveView = 'cases' | 'analytics';
+
+export interface Subtask {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface TriageResult {
+  priority: CasePriority;
+  subtasks: Subtask[];
+  customerUpdateDraft: string;
+}
+
+export interface CaseItem {
+  caseId: string;
+  userId: string;
+  note: string;
+  status: CaseStatus;
+  priority: CasePriority | null;
+  subtasks: Subtask[];
+  triageResult?: TriageResult;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CaseSummary {
+  caseId: string;
+  status: CaseStatus;
+  priority: CasePriority | null;
+  note: string;
+  updatedAt: string;
+  /** Propiedades calculadas en el cliente a partir de GET /cases/{caseId} */
+  subtasksCount?: number;
+  subtasksDoneCount?: number;
+}
+
+export type ActivityEventType = 'case_created' | 'context_switch' | 'subtask_completed';
+
+export interface ActivityEvent {
+  eventId: string;
+  eventType: ActivityEventType;
+  userId: string;
+  caseId: string;
+  sessionId?: string;
+  occurredAt: string;
+}
+
+export interface ContextSwitchEvent extends ActivityEvent {
+  eventType: 'context_switch';
+}
+
+export type ApiMode = 'mock' | 'real';
+
+export interface HourlyChartBucket {
+  hourLocal: number;
+  count: number;
+}
+
+export interface ContextSwitchesIndicator {
+  value: number;
+  insufficientData: boolean;
+}
+
+export interface FocusIndexIndicator {
+  focusBlocks: number;
+  subtasksInBlocks: number;
+  insufficientData: boolean;
+}
+
+export interface ResolvedVsStalledIndicator {
+  resolved: number;
+  stalled: number;
+  thresholdMinutes: number;
+}
+
+export interface AnalyticsIndicators {
+  contextSwitches: ContextSwitchesIndicator;
+  focusIndex: FocusIndexIndicator;
+  resolvedVsStalled: ResolvedVsStalledIndicator;
+  hourlyChart: HourlyChartBucket[];
+  displayTimezone: string;
+}
+
+export interface NumericSummary {
+  contextSwitches: number;
+  focusBlocks: number;
+  subtasksInBlocks: number;
+  resolved: number;
+  stalled: number;
+  openCases: number;
+  thresholdMinutes: number;
+}
+
+export interface RecommendationsResponse {
+  recommendations: string[];
+  disclaimer: string;
+}
+
+export interface LampPaletteEntry {
+  key: LampFilter;
+  label: string;
+  color: string;
+  imageSrc: string;
+  imageAlt: string;
+}
