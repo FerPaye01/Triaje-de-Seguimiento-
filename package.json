@@ -1,0 +1,17 @@
+{
+  "name": "triaje-analitica-operativa",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Backend monolito ligero (Lambda api) para Triaje y Analitica Operativa - Hackathon AWS Codigo Facilito 2026",
+  "main": "src/handler.js",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.1189.0",
+    "@aws-sdk/client-dynamodb": "^3.900.0",
+    "@aws-sdk/lib-dynamodb": "^3.900.0",
+    "date-fns": "^4.4.0",
+    "date-fns-tz": "^3.2.0"
+  }
+}
