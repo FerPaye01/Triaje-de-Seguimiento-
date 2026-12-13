@@ -85,48 +85,53 @@ function buildNumericSummary(analyticsIndicators, openCasesCount) {
 
 // ============ Funciones de cálculo ============
 
+const CONTEXT_SWITCH_WINDOW_MS = 20 * 60 * 1000;
+
+/**
+ * Indicador de Dispersion por Cambios de Contexto. Contrato congelado (Req 5, decision E7):
+ *  - Solo participan eventos context_switch con caseId. Otros tipos se excluyen.
+ *  - Una ventana por cada INSTANTE DE INICIO DISTINTO (occurredAt unico), no por evento:
+ *    varios eventos simultaneos abren UNA sola ventana (evita inflar por simultaneidad).
+ *  - Pertenencia a la ventana [inicio, inicio + 20min] por occurredAt, con borde derecho
+ *    inclusivo (<=), sin importar el orden del array. Los eventos simultaneos al inicio SI
+ *    participan en el conteo de casos distintos de esa ventana.
+ *  - Dispersion si la ventana tiene MAS DE 3 caseId distintos (>= 4). value = n.o de ventanas.
+ *  - insufficientData: true solo si NO hay ningun context_switch (con caseId). Con 1+ eventos,
+ *    insufficientData=false y value puede ser 0 (ausencia de dispersion observada, resultado valido).
+ */
 function calculateContextSwitches(events, ctx) {
   try {
-    const contextSwitchEvents = events.filter(e => e.eventType === 'context_switch');
-    
-    if (contextSwitchEvents.length < 4) {
+    // Solo context_switch con caseId (Req 5.2: case_created y demas tipos no cuentan).
+    const switches = (events || []).filter(
+      (e) => e && e.eventType === 'context_switch' && e.caseId
+    );
+
+    if (switches.length === 0) {
       return { value: 0, insufficientData: true };
     }
 
-    // Ordenar por occurredAt
-    const sorted = [...contextSwitchEvents].sort((a, b) => 
-      new Date(a.occurredAt) - new Date(b.occurredAt)
-    );
+    // Timestamps epoch (ms) de cada context_switch.
+    const points = switches.map((e) => ({ t: Date.parse(e.occurredAt), caseId: e.caseId }));
+
+    // Instantes de inicio DISTINTOS (una ventana por timestamp unico).
+    const distinctStarts = [...new Set(points.map((p) => p.t))].sort((a, b) => a - b);
 
     let dispersionWindows = 0;
-    const windowSize = 20; // minutos
-
-    // Ventana deslizante
-    for (let i = 0; i < sorted.length; i++) {
-      const startTime = new Date(sorted[i].occurredAt);
-      const endTime = new Date(startTime.getTime() + windowSize * 60000);
-      
+    for (const start of distinctStarts) {
+      const end = start + CONTEXT_SWITCH_WINDOW_MS;
       const distinctCases = new Set();
-      
-      // Contar casos distintos en la ventana
-      for (let j = i; j < sorted.length; j++) {
-        const eventTime = new Date(sorted[j].occurredAt);
-        if (eventTime > endTime) break;
-        
-        if (sorted[j].caseId) {
-          distinctCases.add(sorted[j].caseId);
+      // Pertenencia por timestamp en [start, end] (borde derecho inclusivo), todos los eventos.
+      for (const p of points) {
+        if (p.t >= start && p.t <= end) {
+          distinctCases.add(p.caseId);
         }
       }
-
       if (distinctCases.size > 3) {
-        dispersionWindows++;
+        dispersionWindows += 1;
       }
     }
 
-    return {
-      value: dispersionWindows,
-      insufficientData: false,
-    };
+    return { value: dispersionWindows, insufficientData: false };
   } catch (err) {
     console.error('calculateContextSwitches error:', err);
     return { value: 0, insufficientData: true };
@@ -256,4 +261,4 @@ function calculateHourlyChart(events, timeZone) {
   }
 }
 
-module.exports = { compute, buildNumericSummary };
+module.exports = { compute, buildNumericSummary, calculateContextSwitches };
