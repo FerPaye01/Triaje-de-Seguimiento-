@@ -16,7 +16,8 @@ const NOW_ISO = '2026-12-13T20:00:00Z';
 const NOW_MS = Date.parse(NOW_ISO);
 
 function ctxWith(overrides = {}) {
-  // getContext aplica defaults; inyectamos now y, cuando aplique, demoUserId/timezone.
+  // getContext aplica defaults (incluye defaultTimeZone); inyectamos now y overrides.
+  // La zona efectiva se resuelve via resolveUserTimeZone(userId, ctx) usando ctx.defaultTimeZone.
   return { ...getContext(), now: NOW_MS, ...overrides };
 }
 
@@ -68,7 +69,7 @@ test('D6: hourlyChart agrupa por hora local (America/Bogota, UTC-5) con buckets 
       evt('subtask_completed', 'A', '2026-12-13T21:45:00Z', 'e3'),
     ],
   });
-  const { statusCode, body } = await compute(store, ctxWith({ displayTimezone: 'America/Bogota' }));
+  const { statusCode, body } = await compute(store, ctxWith({ defaultTimeZone: 'America/Bogota' }));
   assert.equal(statusCode, 200);
   const chart = body.data.hourlyChart;
   const h15 = chart.find((b) => b.hourLocal === 15);
@@ -87,7 +88,7 @@ test('D6: hourlyChart respeta otra zona (America/Mexico_City, UTC-6) distinto de
   const store = createMemoryStore({
     events: [evt('context_switch', 'A', '2026-12-13T20:05:00Z', 'e1')],
   });
-  const { body } = await compute(store, ctxWith({ displayTimezone: 'America/Mexico_City' }));
+  const { body } = await compute(store, ctxWith({ defaultTimeZone: 'America/Mexico_City' }));
   const chart = body.data.hourlyChart;
   assert.equal(chart.length, 1);
   assert.equal(chart[0].hourLocal, 14);

@@ -1,7 +1,24 @@
 const { ok, fail } = require('../http');
 // date-fns-tz v3 API: fromZonedTime / toZonedTime (reemplazan a zonedTimeToUtc / utcToZonedTime de v2).
 const { fromZonedTime, toZonedTime } = require('date-fns-tz');
-const { isValid, parseISO, differenceInMinutes } = require('date-fns');
+const { isValid, parseISO, startOfDay, addDays } = require('date-fns');
+const { resolveUserTimeZone } = require('../user/resolveUserTimeZone');
+
+/**
+ * Limites del dia local del usuario, expresados en UTC, para un instante `nowMs`.
+ * Calcula el inicio del dia en la zona del usuario y suma 1 dia CALENDARIO (no 24h fijas),
+ * de modo que dias de 23/25h por DST quedan cubiertos correctamente. Devuelve epoch ms.
+ * Intervalo semiabierto previsto por el consumidor: [startUtcMs, endUtcMs).
+ */
+function dayBoundsUtcMs(nowMs, timeZone) {
+  const localNow = toZonedTime(nowMs, timeZone);
+  const localStart = startOfDay(localNow);
+  const localNextStart = addDays(localStart, 1);
+  return {
+    startUtcMs: fromZonedTime(localStart, timeZone).getTime(),
+    endUtcMs: fromZonedTime(localNextStart, timeZone).getTime(),
+  };
+}
 
 async function compute(event, store, ctx) {
   try {
@@ -10,6 +27,10 @@ async function compute(event, store, ctx) {
     // now inyectable: timestamp en milisegundos (epoch). En produccion usa Date.now();
     // en pruebas se inyecta ctx.now para resultados deterministas. Uso uniforme en todo el modulo.
     const nowMs = ctx.now != null ? ctx.now : Date.now();
+
+    // Zona horaria EFECTIVA del usuario (no global). Una sola zona por request, usada en
+    // el filtro diario y en el grafico horario para que representen el mismo periodo.
+    const timeZone = resolveUserTimeZone(userId, ctx);
 
     // Obtener casos y eventos
     const cases = await store.queryCases(userId);
@@ -22,26 +43,27 @@ async function compute(event, store, ctx) {
       return (a.eventId || '').localeCompare(b.eventId || '');
     });
 
-    // Filtrar solo eventos de hoy para el calculo.
-    // NOTA (Etapa 2 / D1): el corte de dia se calcula aqui con la hora LOCAL DEL SERVIDOR,
-    // no con la zona del usuario. Esto se corrige en la Etapa 2 (limites diarios en zona del
-    // usuario). En Etapa 1 solo hacemos now inyectable y el fix de imports (D6).
-    const nowDate = new Date(nowMs);
-    const todayStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
-    const recentEvents = sortedEvents.filter(e => new Date(e.occurredAt) >= todayStart);
+    // Ventana del DIA del usuario: limites calculados en SU zona horaria y convertidos a UTC.
+    // Intervalo semiabierto [inicio, fin): un evento exactamente a las 00:00 del dia siguiente
+    // local NO cuenta hoy. Todos los indicadores diarios usan el mismo recentEvents.
+    const { startUtcMs, endUtcMs } = dayBoundsUtcMs(nowMs, timeZone);
+    const recentEvents = sortedEvents.filter(e => {
+      const t = Date.parse(e.occurredAt);
+      return t >= startUtcMs && t < endUtcMs;
+    });
 
-    // Calcular indicadores
+    // Calcular indicadores (hourlyChart usa la zona efectiva explicita, no una global)
     const contextSwitches = calculateContextSwitches(recentEvents, ctx);
     const focusIndex = calculateFocusIndex(recentEvents, ctx);
     const resolvedVsStalled = calculateResolvedVsStalled(cases, ctx, nowMs);
-    const hourlyChart = calculateHourlyChart(recentEvents, ctx);
+    const hourlyChart = calculateHourlyChart(recentEvents, timeZone);
 
     return ok({
       contextSwitches,
       focusIndex,
       resolvedVsStalled,
       hourlyChart,
-      displayTimezone: ctx.displayTimezone,
+      displayTimezone: timeZone,
     });
   } catch (err) {
     console.error('analyticsModule.compute error:', err);
@@ -201,9 +223,8 @@ function calculateResolvedVsStalled(cases, ctx, nowMs) {
   }
 }
 
-function calculateHourlyChart(events, ctx) {
+function calculateHourlyChart(events, timeZone) {
   try {
-    const timeZone = ctx.displayTimezone;
     const hourlyCounts = {};
 
     for (const event of events) {
