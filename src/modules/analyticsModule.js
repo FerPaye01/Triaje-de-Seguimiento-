@@ -261,4 +261,4 @@ function calculateHourlyChart(events, timeZone) {
   }
 }
 
-module.exports = { compute, buildNumericSummary, calculateContextSwitches };
+module.exports = { compute, buildNumericSummary, calculateContextSwitches, calculateFocusIndex };
