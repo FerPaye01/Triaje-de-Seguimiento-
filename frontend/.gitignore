@@ -1,0 +1,45 @@
+﻿# ---- Secrets & credentials (NEVER commit) ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+aws.json
+credentials
+.aws/
+# ---- Node.js / backend (Lambda api) ----
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.npm/
+# ---- Build / deploy artifacts ----
+dist/
+build/
+out/
+*.zip
+.serverless/
+cdk.out/
+.aws-sam/
+# ---- Frontend build output (vanilla JS; keep source, ignore generated) ----
+frontend/dist/
+frontend/build/
+# ---- Test / coverage ----
+coverage/
+.nyc_output/
+*.lcov
+# ---- Editor / OS ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+# ---- Logs & temp ----
+*.log
+tmp/
+.tmp/
+.aistudio/
+# ---- Project-specific: planning doc not tracked (team decision) ----
+# El contenido de responsabilidades por persona vive en el SDD (.kiro/specs y docs/).
+plan de trabajo AWS.md

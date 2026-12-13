@@ -1,0 +1,212 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-editorial: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-hand: "Caveat", cursive;
+}
+
+:root {
+  --lamp-color: #f4f6fa;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    color: #f1f5f9;
+    background-color: #04060c;
+    color-scheme: dark;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes casosShimmer {
+  0% {
+    opacity: 0.78;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.casos-backdrop-sharp {
+  color: color-mix(in srgb, var(--lamp-color) 20%, #ffffff);
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.38) 18%,
+    #000 50%,
+    rgba(0, 0, 0, 0.38) 82%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.38) 18%,
+    #000 50%,
+    rgba(0, 0, 0, 0.38) 82%,
+    transparent 100%
+  );
+  animation: casosShimmer 6s ease-in-out infinite alternate;
+}
+
+.casos-backdrop-blur {
+  color: color-mix(in srgb, var(--lamp-color) 26%, rgba(255, 255, 255, 0.92));
+  filter: blur(10px);
+  opacity: 0.6;
+  mask-image: linear-gradient(
+    90deg,
+    #000 0%,
+    transparent 30%,
+    transparent 70%,
+    #000 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    #000 0%,
+    transparent 30%,
+    transparent 70%,
+    #000 100%
+  );
+}
+
+.analitica-backdrop-sharp {
+  color: color-mix(in srgb, #7cc8ff 20%, #ffffff);
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.45) 16%,
+    #000 50%,
+    rgba(0, 0, 0, 0.45) 84%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.45) 16%,
+    #000 50%,
+    rgba(0, 0, 0, 0.45) 84%,
+    transparent 100%
+  );
+  animation: casosShimmer 6s ease-in-out infinite alternate;
+}
+
+.analitica-backdrop-blur {
+  color: color-mix(in srgb, #7cc8ff 26%, rgba(255, 255, 255, 0.92));
+  filter: blur(10px);
+  opacity: 0.6;
+  mask-image: linear-gradient(
+    90deg,
+    #000 0%,
+    transparent 30%,
+    transparent 70%,
+    #000 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    #000 0%,
+    transparent 30%,
+    transparent 70%,
+    #000 100%
+  );
+}
+
+@keyframes violetShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.animate-violet-shimmer {
+  animation: violetShimmer 1.3s ease-in-out infinite;
+}
+
+/* Tachado animado de izquierda a derecha que soporta texto multilínea */
+.subtask-strike {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-repeat: no-repeat;
+  background-position: 0 56%;
+  background-size: 0% 1.5px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition:
+    background-size 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 220ms ease;
+}
+
+.subtask-strike[data-done='true'] {
+  background-size: 100% 1.5px;
+}
+
+/* Superficies translúcidas de glassmorphism */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(24px) saturate(140%);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 24px 52px -16px rgba(0, 0, 0, 0.72);
+}
+
+.glass-panel-subtle {
+  background: rgba(9, 13, 24, 0.62);
+  backdrop-filter: blur(18px) saturate(130%);
+  -webkit-backdrop-filter: blur(18px) saturate(130%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+/* Textura granulada sutil para vidrio esmerilado */
+.frosted-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 160px 160px;
+}
+
+/* Barra de desplazamiento discreta */
+.nocturne-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.nocturne-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.nocturne-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.3);
+  border-radius: 9999px;
+}
+
+.nocturne-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.48);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .casos-backdrop-sharp,
+  .analitica-backdrop-sharp {
+    animation: none;
+    background-position: 50% 50%;
+  }
+
+  .animate-violet-shimmer {
+    animation: none;
+  }
+
+  .subtask-strike {
+    transition: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}

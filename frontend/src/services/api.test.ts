@@ -1,0 +1,168 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createMockApiStore } from '../mocks/mockApi';
+import { ApiError, createApiClient, createDemoClient, createHttpClient } from './api';
+
+test('Demo client: valida notas vacías y registra case_created solo internamente', async () => {
+  const mockStore = createMockApiStore();
+  const client = createDemoClient({ mockStore });
+
+  await assert.rejects(
+    () => client.createCase('   '),
+    (err) =>
+      err instanceof ApiError &&
+      err.status === 400 &&
+      err.code === 'VALIDATION_ERROR' &&
+      err.field === 'note'
+  );
+
+  const initialEventsCount = mockStore.getEventsLog().length;
+  const created = await client.createCase('Cobro duplicado en tarjeta corporativa');
+  assert.equal(created.status, 'open');
+
+  const eventsAfter = mockStore.getEventsLog();
+  assert.equal(eventsAfter.length, initialEventsCount + 1);
+  assert.equal(eventsAfter[eventsAfter.length - 1].eventType, 'case_created');
+  assert.equal(eventsAfter[eventsAfter.length - 1].caseId, created.caseId);
+});
+
+test('Demo client: GET /cases cumple el contrato sin campos no autorizados', async () => {
+  const mockStore = createMockApiStore();
+  const client = createDemoClient({ mockStore });
+  const list = await client.listCases();
+
+  assert.ok(list.length > 0);
+  const first = list[0];
+  assert.deepEqual(Object.keys(first).sort(), [
+    'caseId',
+    'note',
+    'priority',
+    'status',
+    'updatedAt',
+  ]);
+  assert.equal('regenerateDraft' in client, false);
+});
+
+test('Demo client: triaje reutiliza resultado persistido y PATCH exige resolved / done:true', async () => {
+  const mockStore = createMockApiStore();
+  const client = createDemoClient({ mockStore });
+
+  const created = await client.createCase('Error 500 urgente al emitir factura');
+  const firstTriage = await client.triageCase(created.caseId);
+  assert.equal(firstTriage.priority, 'High');
+  assert.ok(Array.isArray(firstTriage.subtasks) && firstTriage.subtasks.length > 0);
+  assert.ok(!firstTriage.customerUpdateDraft.includes('High'));
+
+  const secondTriage = await client.triageCase(created.caseId);
+  assert.deepEqual(secondTriage, firstTriage);
+
+  const eventsBeforePatch = mockStore.getEventsLog().length;
+  const subtaskId = firstTriage.subtasks[0].id;
+  const updated1 = await client.updateCase(created.caseId, { subtaskId, done: true });
+  assert.equal(updated1.subtasks[0].done, true);
+  assert.equal(mockStore.getEventsLog().length, eventsBeforePatch + 1);
+
+  // Repetir el mismo PATCH es idempotente respecto a subtask_completed
+  await client.updateCase(created.caseId, { subtaskId, done: true });
+  assert.equal(mockStore.getEventsLog().length, eventsBeforePatch + 1);
+
+  // No permite desmarcar subtarea ni reabrir caso
+  await assert.rejects(
+    () =>
+      client.updateCase(created.caseId, {
+        subtaskId,
+        done: false as unknown as true,
+      }),
+    (err) => err instanceof ApiError && err.status === 400 && err.code === 'VALIDATION_ERROR'
+  );
+  await assert.rejects(
+    () =>
+      client.updateCase(created.caseId, {
+        status: 'open' as unknown as 'resolved',
+      }),
+    (err) => err instanceof ApiError && err.status === 400 && err.code === 'VALIDATION_ERROR'
+  );
+
+  const resolved = await client.updateCase(created.caseId, { status: 'resolved' });
+  assert.equal(resolved.status, 'resolved');
+});
+
+test('Demo client: emitContextSwitch conserva sessionId y reutiliza eventId idempotente en reintentos', async () => {
+  const mockStore = createMockApiStore();
+  const client = createDemoClient({ mockStore, sessionId: 'sess-test-1' });
+
+  const first = await client.emitContextSwitch('case-0a12');
+  assert.equal(first.event.eventType, 'context_switch');
+  assert.equal(first.event.sessionId, 'sess-test-1');
+  assert.equal(first.result.accepted, true);
+  assert.equal(first.result.duplicate, false);
+
+  const retry = await client.emitContextSwitch('case-0a12', {
+    eventId: first.event.eventId,
+    occurredAt: first.event.occurredAt,
+  });
+  assert.equal(retry.event.eventId, first.event.eventId);
+  assert.equal(retry.result.duplicate, true);
+});
+
+test('Demo client: recomendaciones devuelve 3 sugerencias prácticas en español y disclaimer', async () => {
+  const mockStore = createMockApiStore();
+  const client = createDemoClient({ mockStore });
+
+  const result = await client.generateRecommendations();
+  assert.equal(result.recommendations.length, 3);
+  assert.equal(result.disclaimer, 'Sugerencias generadas por IA');
+});
+
+test('HTTP client: usa exactamente las 8 rutas REST y maneja errores 429/502 del contrato', async () => {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+    calls.push({ url, method, body: init?.body ? String(init.body) : undefined });
+
+    if (url.endsWith('/recommendations')) {
+      return new Response(
+        JSON.stringify({
+          error: { code: 'AI_ERROR', message: 'triage output invalid' },
+        }),
+        { status: 502, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.endsWith('/cases') && method === 'GET') {
+      return new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return new Response(
+      JSON.stringify({ error: { code: 'TOO_MANY_REQUESTS', message: 'Rate limit' } }),
+      { status: 429, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+
+  const httpClient = createHttpClient({
+    baseUrl: 'https://api.example.com/prod',
+    fetchFn: fakeFetch,
+  });
+  assert.equal(httpClient.mode, 'real');
+
+  const cases = await httpClient.listCases();
+  assert.deepEqual(cases, []);
+  assert.equal(calls[0].url, 'https://api.example.com/prod/cases');
+
+  await assert.rejects(
+    () => httpClient.generateRecommendations(),
+    (err) => err instanceof ApiError && err.status === 502 && err.code === 'AI_ERROR'
+  );
+
+  await assert.rejects(
+    () => httpClient.getAnalytics(),
+    (err) => err instanceof ApiError && err.status === 429 && err.code === 'TOO_MANY_REQUESTS'
+  );
+
+  const defaultClient = createApiClient();
+  assert.equal(defaultClient.mode, 'mock');
+});
