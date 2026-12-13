@@ -1,0 +1,426 @@
+import {
+  DEMO_USER_ID,
+  DISPLAY_TIMEZONE,
+  STALLED_THRESHOLD_MINUTES,
+} from '../config/config';
+import type {
+  ActivityEvent,
+  AnalyticsIndicators,
+  CaseItem,
+  CasePriority,
+  CaseStatus,
+  CaseSummary,
+  NumericSummary,
+  RecommendationsResponse,
+  TriageResult,
+} from '../types/triaje';
+import {
+  computeAnalyticsIndicators,
+  deriveNumericSummary,
+} from '../utils/analytics';
+import { nowUtcIso } from '../utils/time';
+import { createInitialMockSeed } from './mockData';
+
+function clone<T>(obj: T): T {
+  return JSON.parse(JSON.stringify(obj)) as T;
+}
+
+const PRIORITY_SPANISH_LABEL: Record<CasePriority, string> = {
+  High: 'alta',
+  Medium: 'media',
+  Low: 'baja',
+};
+
+function generateMockTriageFromNote(note: string): TriageResult {
+  const lower = String(note || '').toLowerCase();
+  let priority: CasePriority = 'Medium';
+  if (
+    lower.includes('cobro') ||
+    lower.includes('duplicad') ||
+    lower.includes('caíd') ||
+    lower.includes('urgente') ||
+    lower.includes('bloque') ||
+    lower.includes('error 500') ||
+    lower.includes('fraude')
+  ) {
+    priority = 'High';
+  } else if (
+    lower.includes('consulta') ||
+    lower.includes('ampliación') ||
+    lower.includes('cambio de correo') ||
+    lower.includes('actualizar')
+  ) {
+    priority = 'Low';
+  }
+
+  const subtasks = [
+    {
+      id: 'st-1',
+      text: 'Validar antecedentes y alcance del caso en el registro operativo',
+      done: false,
+    },
+    {
+      id: 'st-2',
+      text: 'Ejecutar verificación técnica o administrativa correspondiente',
+      done: false,
+    },
+    {
+      id: 'st-3',
+      text: 'Confirmar resolución y enviar actualización al cliente',
+      done: false,
+    },
+  ];
+
+  const trimmedNote = String(note || '').trim();
+  const excerpt = trimmedNote.length > 90 ? `${trimmedNote.slice(0, 87)}...` : trimmedNote;
+
+  return {
+    priority,
+    subtasks,
+    customerUpdateDraft: `Hola, hemos registrado tu solicitud ("${excerpt}") con prioridad ${PRIORITY_SPANISH_LABEL[priority]}. Nuestro equipo operativo ya está atendiendo los pasos necesarios y te informará cualquier novedad.`,
+  };
+}
+
+function buildMockRecommendations(summary: NumericSummary): string[] {
+  const rec1 =
+    summary.stalled > 0
+      ? `Atiende primero los ${summary.stalled} casos estancados (más de ${summary.thresholdMinutes} min sin movimiento) antes de abrir nuevas tareas.`
+      : 'Mantén el ritmo actual: no tienes casos estancados por encima del umbral configurado.';
+
+  const rec2 =
+    summary.contextSwitches > 0
+      ? `Agrupa la atención por lotes para reducir los ${summary.contextSwitches} episodios de dispersión entre casos en ventanas de 20 minutos.`
+      : 'Buen control de cambios de contexto: continúa evitando saltos frecuentes entre más de 3 casos distintos.';
+
+  const rec3 =
+    summary.focusBlocks > 0
+      ? `Refuerza los bloques de trabajo continuo (llevas ${summary.focusBlocks} bloque(s) con ${summary.subtasksInBlocks} subtareas completadas en secuencia) cerrando subtareas de un mismo caso antes de cambiar.`
+      : 'Completa al menos 2 subtareas consecutivas dentro del mismo caso antes de cambiar de contexto para consolidar bloques de enfoque.';
+
+  return [rec1, rec2, rec3];
+}
+
+export interface ApiEnvelope<T> {
+  status: number;
+  body:
+    | { data: T }
+    | { error: { code: string; message: string; field?: string } };
+}
+
+export function createMockApiStore(options: { nowFn?: () => number } = {}) {
+  const nowFn = options.nowFn || (() => Date.now());
+  const seed = createInitialMockSeed(nowFn());
+  let cases: CaseItem[] = clone(seed.cases);
+  let events: ActivityEvent[] = clone(seed.events);
+  let caseCounter = 100;
+
+  return {
+    getEventsLog(): ActivityEvent[] {
+      return clone(events);
+    },
+
+    reset(): void {
+      const fresh = createInitialMockSeed(nowFn());
+      cases = clone(fresh.cases);
+      events = clone(fresh.events);
+      caseCounter = 100;
+    },
+
+    async createCase(payload: { note?: string }): Promise<ApiEnvelope<CaseItem>> {
+      const note = typeof payload?.note === 'string' ? payload.note.trim() : '';
+      if (!note) {
+        return {
+          status: 400,
+          body: {
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'La nota operativa es obligatoria.',
+              field: 'note',
+            },
+          },
+        };
+      }
+
+      caseCounter += 1;
+      const nowIso = nowUtcIso(nowFn());
+      const caseId = `case-${caseCounter.toString(16)}`;
+      const newCase: CaseItem = {
+        caseId,
+        userId: DEMO_USER_ID,
+        note,
+        status: 'open',
+        priority: null,
+        subtasks: [],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      cases.unshift(newCase);
+      events.push({
+        eventId: `evt-created-${caseId}`,
+        eventType: 'case_created',
+        userId: DEMO_USER_ID,
+        caseId,
+        occurredAt: nowIso,
+      });
+
+      return { status: 201, body: { data: clone(newCase) } };
+    },
+
+    async listCases(): Promise<ApiEnvelope<CaseSummary[]>> {
+      const summaryList: CaseSummary[] = cases
+        .slice()
+        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+        .map((c) => ({
+          caseId: c.caseId,
+          status: c.status,
+          priority: c.priority,
+          note: c.note,
+          updatedAt: c.updatedAt,
+        }));
+
+      return { status: 200, body: { data: summaryList } };
+    },
+
+    async getCase(caseId: string): Promise<ApiEnvelope<CaseItem>> {
+      const found = cases.find((c) => c.caseId === caseId);
+      if (!found) {
+        return {
+          status: 404,
+          body: {
+            error: {
+              code: 'NOT_FOUND',
+              message: 'Caso no encontrado.',
+            },
+          },
+        };
+      }
+      return { status: 200, body: { data: clone(found) } };
+    },
+
+    async triageCase(caseId: string): Promise<ApiEnvelope<TriageResult>> {
+      const found = cases.find((c) => c.caseId === caseId);
+      if (!found) {
+        return {
+          status: 404,
+          body: {
+            error: {
+              code: 'NOT_FOUND',
+              message: 'Caso no encontrado.',
+            },
+          },
+        };
+      }
+
+      if (found.triageResult) {
+        return { status: 200, body: { data: clone(found.triageResult) } };
+      }
+
+      const generated = generateMockTriageFromNote(found.note);
+      found.triageResult = clone(generated);
+      found.priority = generated.priority;
+      found.subtasks = clone(generated.subtasks);
+      found.updatedAt = nowUtcIso(nowFn());
+
+      return { status: 200, body: { data: clone(generated) } };
+    },
+
+    async updateCase(
+      caseId: string,
+      payload: { status?: CaseStatus; subtaskId?: string; done?: boolean }
+    ): Promise<ApiEnvelope<CaseItem>> {
+      const found = cases.find((c) => c.caseId === caseId);
+      if (!found) {
+        return {
+          status: 404,
+          body: {
+            error: {
+              code: 'NOT_FOUND',
+              message: 'Caso no encontrado.',
+            },
+          },
+        };
+      }
+
+      const hasStatus = payload && typeof payload.status === 'string';
+      const hasSubtask =
+        payload && typeof payload.subtaskId === 'string' && typeof payload.done === 'boolean';
+
+      if (!hasStatus && !hasSubtask) {
+        return {
+          status: 400,
+          body: {
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'Se requiere un cambio de estado o de subtarea.',
+            },
+          },
+        };
+      }
+
+      const nowIso = nowUtcIso(nowFn());
+
+      if (hasStatus) {
+        if (payload.status !== 'resolved') {
+          return {
+            status: 400,
+            body: {
+              error: {
+                code: 'VALIDATION_ERROR',
+                message: 'Solo se permite actualizar el estado del caso a resolved.',
+                field: 'status',
+              },
+            },
+          };
+        }
+        found.status = 'resolved';
+        found.updatedAt = nowIso;
+      }
+
+      if (hasSubtask && payload.subtaskId) {
+        if (payload.done !== true) {
+          return {
+            status: 400,
+            body: {
+              error: {
+                code: 'VALIDATION_ERROR',
+                message: 'Solo se permite marcar subtareas como completadas (done: true).',
+                field: 'done',
+              },
+            },
+          };
+        }
+
+        const target = found.subtasks.find((st) => st.id === payload.subtaskId);
+        if (!target) {
+          return {
+            status: 404,
+            body: {
+              error: {
+                code: 'NOT_FOUND',
+                message: 'Subtarea no encontrada.',
+              },
+            },
+          };
+        }
+
+        target.done = true;
+        if (found.triageResult && Array.isArray(found.triageResult.subtasks)) {
+          const triageSubtask = found.triageResult.subtasks.find(
+            (st) => st.id === payload.subtaskId
+          );
+          if (triageSubtask) {
+            triageSubtask.done = true;
+          }
+        }
+        found.updatedAt = nowIso;
+
+        const deterministicEventId = `evt-subtask-${caseId}-${payload.subtaskId}`;
+        const alreadyExists = events.some((ev) => ev.eventId === deterministicEventId);
+        if (!alreadyExists) {
+          events.push({
+            eventId: deterministicEventId,
+            eventType: 'subtask_completed',
+            userId: DEMO_USER_ID,
+            caseId,
+            occurredAt: nowIso,
+          });
+        }
+      }
+
+      return { status: 200, body: { data: clone(found) } };
+    },
+
+    async ingestEvent(payload: ActivityEvent): Promise<
+      ApiEnvelope<{ accepted: boolean; duplicate: boolean }>
+    > {
+      if (!payload?.caseId) {
+        return {
+          status: 400,
+          body: {
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'caseId is required for context_switch',
+              field: 'caseId',
+            },
+          },
+        };
+      }
+
+      if (payload.eventType !== 'context_switch') {
+        return {
+          status: 400,
+          body: {
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'Solo se permite emitir context_switch desde el frontend.',
+              field: 'eventType',
+            },
+          },
+        };
+      }
+
+      if (!payload.eventId || !payload.userId || !payload.occurredAt) {
+        return {
+          status: 400,
+          body: {
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'Evento incompleto.',
+            },
+          },
+        };
+      }
+
+      const duplicate = events.some((ev) => ev.eventId === payload.eventId);
+      if (!duplicate) {
+        events.push(clone(payload));
+      }
+
+      return {
+        status: 200,
+        body: {
+          data: {
+            accepted: true,
+            duplicate,
+          },
+        },
+      };
+    },
+
+    async getAnalytics(): Promise<ApiEnvelope<AnalyticsIndicators>> {
+      const indicators = computeAnalyticsIndicators({
+        cases,
+        events,
+        nowMs: nowFn(),
+        thresholdMinutes: STALLED_THRESHOLD_MINUTES,
+        displayTimezone: DISPLAY_TIMEZONE,
+      });
+      return { status: 200, body: { data: indicators } };
+    },
+
+    async generateRecommendations(): Promise<ApiEnvelope<RecommendationsResponse>> {
+      const indicators = computeAnalyticsIndicators({
+        cases,
+        events,
+        nowMs: nowFn(),
+        thresholdMinutes: STALLED_THRESHOLD_MINUTES,
+        displayTimezone: DISPLAY_TIMEZONE,
+      });
+      const summary = deriveNumericSummary(cases, indicators);
+      const recommendations = buildMockRecommendations(summary);
+
+      return {
+        status: 200,
+        body: {
+          data: {
+            recommendations,
+            disclaimer: 'Sugerencias generadas por IA',
+          },
+        },
+      };
+    },
+  };
+}
+
+export const defaultMockStore = createMockApiStore();
