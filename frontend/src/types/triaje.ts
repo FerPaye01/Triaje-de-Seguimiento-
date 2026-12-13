@@ -80,11 +80,35 @@ export interface ResolvedVsStalledIndicator {
   thresholdMinutes: number;
 }
 
+export type BottlenecksStatus =
+  | 'insufficient_data'
+  | 'no_pressure_observed'
+  | 'inconclusive'
+  | 'pressure_observed';
+
+/**
+ * Patron de presion operativa observado (aporte de P3). Cruza la distribucion horaria de
+ * cambios de contexto con los casos estancados. Es un patron OBSERVADO, no causalidad.
+ * El backend lo devuelve de forma aditiva en AnalyticsIndicators.
+ */
+export interface Bottlenecks {
+  status: BottlenecksStatus;
+  totalContextSwitches: number;
+  activeHours: number;
+  interruptionsByHour: HourlyChartBucket[];
+  peakHours: HourlyChartBucket[];
+  peakConcentrationPct: number;
+  stalledCaseCount: number;
+  pressureNote: string;
+}
+
 export interface AnalyticsIndicators {
   contextSwitches: ContextSwitchesIndicator;
   focusIndex: FocusIndexIndicator;
   resolvedVsStalled: ResolvedVsStalledIndicator;
   hourlyChart: HourlyChartBucket[];
+  /** Aditivo; puede faltar si el backend/mock aun no lo provee. */
+  bottlenecks?: Bottlenecks;
   displayTimezone: string;
 }
 

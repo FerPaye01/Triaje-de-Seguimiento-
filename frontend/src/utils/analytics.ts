@@ -27,38 +27,38 @@ export function sortEventsChronologically<T extends Pick<ActivityEvent, 'occurre
 export function computeContextSwitchesIndicator(
   events: ActivityEvent[]
 ): ContextSwitchesIndicator {
-  const switchEvents = sortEventsChronologically(
-    events.filter((ev) => ev && ev.eventType === 'context_switch' && ev.caseId)
+  // Contrato congelado E7 (alineado con el backend, src/modules/analyticsModule.js):
+  //  - solo context_switch con caseId
+  //  - insufficientData solo si NO hay ningun context_switch (se elimino el umbral < 4)
+  //  - UNA ventana por instante de inicio distinto (occurredAt unico), no una por evento:
+  //    eventos simultaneos no inflan el indicador
+  //  - pertenencia por occurredAt en [inicio, inicio+20min] (borde derecho inclusivo <=)
+  const switchEvents = events.filter(
+    (ev) => ev && ev.eventType === 'context_switch' && ev.caseId
   );
 
-  if (switchEvents.length < 4) {
-    return {
-      value: 0,
-      insufficientData: true,
-    };
+  if (switchEvents.length === 0) {
+    return { value: 0, insufficientData: true };
   }
 
+  const points = switchEvents.map((ev) => ({ t: Date.parse(ev.occurredAt), caseId: ev.caseId }));
+  const distinctStarts = Array.from(new Set(points.map((p) => p.t))).sort((a, b) => a - b);
+
   let dispersionWindows = 0;
-  for (let i = 0; i < switchEvents.length; i += 1) {
-    const startMs = Date.parse(switchEvents[i].occurredAt);
-    const endMs = startMs + TWENTY_MINUTES_MS;
+  for (const start of distinctStarts) {
+    const end = start + TWENTY_MINUTES_MS;
     const distinctCases = new Set<string>();
-
-    for (let j = i; j < switchEvents.length; j += 1) {
-      const currMs = Date.parse(switchEvents[j].occurredAt);
-      if (currMs > endMs) break;
-      distinctCases.add(switchEvents[j].caseId);
+    for (const p of points) {
+      if (p.t >= start && p.t <= end) {
+        distinctCases.add(p.caseId);
+      }
     }
-
     if (distinctCases.size > 3) {
       dispersionWindows += 1;
     }
   }
 
-  return {
-    value: dispersionWindows,
-    insufficientData: false,
-  };
+  return { value: dispersionWindows, insufficientData: false };
 }
 
 export function computeFocusIndexIndicator(events: ActivityEvent[]): FocusIndexIndicator {

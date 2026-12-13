@@ -32,8 +32,10 @@ test('Dispersión: 3 casos distintos, 5 del mismo caso o solo creación producen
     { eventId: 'e2', eventType: 'context_switch', userId: 'u1', caseId: 'c2', occurredAt: new Date(base + 5 * 60000).toISOString() },
     { eventId: 'e3', eventType: 'context_switch', userId: 'u1', caseId: 'c3', occurredAt: new Date(base + 10 * 60000).toISOString() },
   ];
+  // Contrato E7: con context_switch presentes (aunque no dispersen) insufficientData es false;
+  // el valor 0 es un resultado valido (ausencia de dispersion observada), no falta de datos.
   assert.equal(computeContextSwitchesIndicator(threeCases).value, 0);
-  assert.equal(computeContextSwitchesIndicator(threeCases).insufficientData, true);
+  assert.equal(computeContextSwitchesIndicator(threeCases).insufficientData, false);
 
   const sameCaseFive: ActivityEvent[] = Array.from({ length: 5 }, (_, idx) => ({
     eventId: `s${idx}`,
