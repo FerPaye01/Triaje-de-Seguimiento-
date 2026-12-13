@@ -57,12 +57,15 @@ async function compute(event, store, ctx) {
     const focusIndex = calculateFocusIndex(recentEvents, ctx);
     const resolvedVsStalled = calculateResolvedVsStalled(cases, ctx, nowMs);
     const hourlyChart = calculateHourlyChart(recentEvents, timeZone);
+    // bottlenecks (P3): aditivo; usa recentEvents (dia) y el conteo de estancados ya calculado.
+    const bottlenecks = computeBottlenecks(recentEvents, resolvedVsStalled.stalled, timeZone);
 
     return ok({
       contextSwitches,
       focusIndex,
       resolvedVsStalled,
       hourlyChart,
+      bottlenecks,
       displayTimezone: timeZone,
     });
   } catch (err) {
@@ -84,6 +87,79 @@ function buildNumericSummary(analyticsIndicators, openCasesCount) {
 }
 
 // ============ Funciones de cálculo ============
+
+/**
+ * Bottlenecks — patron de presion operativa observado (aporte de P3; estaba en el plan original:
+ * "cruzar casos estancados con la distribucion horaria de interrupciones").
+ *
+ * ALCANCE: opera sobre la ventana del DIA del usuario (recentEvents), igual que el resto de
+ * indicadores diarios. "Interrupciones" = solo eventos context_switch. Analisis a nivel de
+ * jornada: NO atribuye casos estancados a interrupciones concretas.
+ *
+ * HONESTIDAD: es un patron OBSERVADO, no causalidad ni correlacion estadistica demostrada.
+ *
+ * Cuatro estados (cascada, primer match gana):
+ *   insufficient_data    -> no hay eventos en la ventana (nada que evaluar)
+ *   pressure_observed    -> hay context_switch Y casos estancados
+ *   inconclusive         -> hay casos estancados pero NINGUN context_switch (no se puede
+ *                           evaluar coexistencia; el estancamiento sigue siendo real)
+ *   no_pressure_observed -> hay eventos y no hay casos estancados
+ *
+ * @param {Array} recentEvents eventos ya filtrados a la ventana del dia (incluye todos los tipos)
+ * @param {number} stalledCaseCount conteo de casos estancados (de resolvedVsStalled, mismo now/umbral)
+ * @param {string} timeZone zona efectiva del usuario
+ */
+function computeBottlenecks(recentEvents, stalledCaseCount, timeZone) {
+  const pressureNote =
+    'Este indicador identifica la coexistencia de cambios de contexto y casos estancados; ' +
+    'no demuestra causalidad ni correlacion estadistica.';
+
+  // Interrupciones (context_switch) agrupadas por hora local.
+  const byHour = new Map();
+  for (const e of recentEvents) {
+    if (e.eventType !== 'context_switch') continue;
+    const h = toZonedTime(parseISO(e.occurredAt), timeZone).getHours();
+    byHour.set(h, (byHour.get(h) || 0) + 1);
+  }
+  const interruptionsByHour = [...byHour.entries()]
+    .map(([hourLocal, count]) => ({ hourLocal, count }))
+    .sort((a, b) => a.hourLocal - b.hourLocal);
+  const totalContextSwitches = interruptionsByHour.reduce((acc, x) => acc + x.count, 0);
+  const activeHours = interruptionsByHour.length;
+
+  // Franjas pico (todas las que comparten el maximo) y % concentrado en ellas.
+  let peakHours = [];
+  let peakConcentrationPct = 0;
+  if (totalContextSwitches > 0) {
+    const maxCount = Math.max(...interruptionsByHour.map((x) => x.count));
+    peakHours = interruptionsByHour.filter((x) => x.count === maxCount);
+    const peakTotal = peakHours.reduce((acc, x) => acc + x.count, 0);
+    peakConcentrationPct = Math.round((peakTotal / totalContextSwitches) * 1000) / 10;
+  }
+
+  // Estado (cascada).
+  let status;
+  if (recentEvents.length === 0) {
+    status = 'insufficient_data';
+  } else if (stalledCaseCount > 0 && totalContextSwitches > 0) {
+    status = 'pressure_observed';
+  } else if (stalledCaseCount > 0 && totalContextSwitches === 0) {
+    status = 'inconclusive';
+  } else {
+    status = 'no_pressure_observed';
+  }
+
+  return {
+    status,
+    totalContextSwitches,
+    activeHours,
+    interruptionsByHour,
+    peakHours,
+    peakConcentrationPct,
+    stalledCaseCount,
+    pressureNote,
+  };
+}
 
 const CONTEXT_SWITCH_WINDOW_MS = 20 * 60 * 1000;
 
@@ -261,4 +337,4 @@ function calculateHourlyChart(events, timeZone) {
   }
 }
 
-module.exports = { compute, buildNumericSummary, calculateContextSwitches, calculateFocusIndex };
+module.exports = { compute, buildNumericSummary, calculateContextSwitches, calculateFocusIndex, computeBottlenecks };
