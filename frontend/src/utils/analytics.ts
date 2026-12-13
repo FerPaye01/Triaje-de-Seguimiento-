@@ -2,6 +2,7 @@ import { DISPLAY_TIMEZONE, STALLED_THRESHOLD_MINUTES } from '../config/config';
 import type {
   ActivityEvent,
   AnalyticsIndicators,
+  Bottlenecks,
   CaseItem,
   CaseSummary,
   ContextSwitchesIndicator,
@@ -220,6 +221,64 @@ export function computeHourlyChart(
     .map(([hourLocal, count]) => ({ hourLocal, count }));
 }
 
+/**
+ * Patron de presion operativa observado (espeja la logica del backend,
+ * src/modules/analyticsModule.js computeBottlenecks). Usado en modo mock para coherencia.
+ * Alcance: jornada (eventos ya acotados al periodo). Interrupciones = solo context_switch.
+ */
+export function computeBottlenecks(
+  events: ActivityEvent[],
+  stalledCaseCount: number,
+  displayTimezone: string = DISPLAY_TIMEZONE
+): Bottlenecks {
+  const pressureNote =
+    'Este indicador identifica la coexistencia de cambios de contexto y casos estancados; ' +
+    'no demuestra causalidad ni correlación estadística.';
+
+  const byHour = new Map<number, number>();
+  for (const e of events) {
+    if (!e || e.eventType !== 'context_switch') continue;
+    const h = getLocalHourInTimezone(e.occurredAt, displayTimezone);
+    byHour.set(h, (byHour.get(h) || 0) + 1);
+  }
+  const interruptionsByHour: HourlyChartBucket[] = Array.from(byHour.entries())
+    .map(([hourLocal, count]) => ({ hourLocal, count }))
+    .sort((a, b) => a.hourLocal - b.hourLocal);
+  const totalContextSwitches = interruptionsByHour.reduce((acc, x) => acc + x.count, 0);
+  const activeHours = interruptionsByHour.length;
+
+  let peakHours: HourlyChartBucket[] = [];
+  let peakConcentrationPct = 0;
+  if (totalContextSwitches > 0) {
+    const maxCount = Math.max(...interruptionsByHour.map((x) => x.count));
+    peakHours = interruptionsByHour.filter((x) => x.count === maxCount);
+    const peakTotal = peakHours.reduce((acc, x) => acc + x.count, 0);
+    peakConcentrationPct = Math.round((peakTotal / totalContextSwitches) * 1000) / 10;
+  }
+
+  let status: Bottlenecks['status'];
+  if (events.length === 0) {
+    status = 'insufficient_data';
+  } else if (stalledCaseCount > 0 && totalContextSwitches > 0) {
+    status = 'pressure_observed';
+  } else if (stalledCaseCount > 0 && totalContextSwitches === 0) {
+    status = 'inconclusive';
+  } else {
+    status = 'no_pressure_observed';
+  }
+
+  return {
+    status,
+    totalContextSwitches,
+    activeHours,
+    interruptionsByHour,
+    peakHours,
+    peakConcentrationPct,
+    stalledCaseCount,
+    pressureNote,
+  };
+}
+
 export function computeAnalyticsIndicators({
   cases = [],
   events = [],
@@ -233,11 +292,13 @@ export function computeAnalyticsIndicators({
   thresholdMinutes?: number;
   displayTimezone?: string;
 }): AnalyticsIndicators {
+  const resolvedVsStalled = computeResolvedVsStalledIndicator(cases, nowMs, thresholdMinutes);
   return {
     contextSwitches: computeContextSwitchesIndicator(events),
     focusIndex: computeFocusIndexIndicator(events),
-    resolvedVsStalled: computeResolvedVsStalledIndicator(cases, nowMs, thresholdMinutes),
+    resolvedVsStalled,
     hourlyChart: computeHourlyChart(events, displayTimezone),
+    bottlenecks: computeBottlenecks(events, resolvedVsStalled.stalled, displayTimezone),
     displayTimezone,
   };
 }

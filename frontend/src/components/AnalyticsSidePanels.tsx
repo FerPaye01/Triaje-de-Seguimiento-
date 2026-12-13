@@ -1,9 +1,126 @@
 import React from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { AlertTriangle, ArrowUpRight, Loader2, Sparkles } from 'lucide-react';
+import { Activity, AlertTriangle, ArrowUpRight, Loader2, Sparkles } from 'lucide-react';
 import { IS_MOCK_MODE } from '../config/config';
-import type { CaseSummary, RecommendationsResponse } from '../types/triaje';
+import type { Bottlenecks, CaseSummary, RecommendationsResponse } from '../types/triaje';
 import { formatRelativeMinutes } from '../utils/time';
+
+// --- Presion operativa (bottlenecks): presentacion por estado, respetando el diseño glass-panel ---
+const BOTTLENECK_STATUS_META: Record<
+  Bottlenecks['status'],
+  { label: string; color: string; description: string }
+> = {
+  pressure_observed: {
+    label: 'Presión operativa observada',
+    color: '#FF8A3D',
+    description: 'Coinciden cambios de contexto y casos estancados en la jornada.',
+  },
+  inconclusive: {
+    label: 'No concluyente',
+    color: '#FFD36B',
+    description: 'Hay casos estancados, pero sin cambios de contexto no se puede evaluar la coexistencia.',
+  },
+  no_pressure_observed: {
+    label: 'Sin presión observada',
+    color: '#7CC8FF',
+    description: 'Hay actividad registrada y no hay casos estancados.',
+  },
+  insufficient_data: {
+    label: 'Sin datos suficientes',
+    color: '#94A3B8',
+    description: 'No hay eventos registrados en la jornada para evaluar el patrón.',
+  },
+};
+
+interface BottlenecksPanelProps {
+  bottlenecks: Bottlenecks | null | undefined;
+}
+
+export function BottlenecksPanel({ bottlenecks }: BottlenecksPanelProps) {
+  const prefersReducedMotion = useReducedMotion();
+
+  const wrapperProps = {
+    'aria-label': 'Presión operativa',
+    initial: prefersReducedMotion ? { opacity: 1, x: 0 } : { opacity: 0, x: 24 },
+    animate: { opacity: 1, x: 0 },
+    transition: {
+      duration: prefersReducedMotion ? 0 : 0.45,
+      delay: prefersReducedMotion ? 0 : 0.3,
+      ease: [0.16, 1, 0.3, 1] as [number, number, number, number],
+    },
+    className: 'glass-panel rounded-2xl p-4 sm:p-5',
+  };
+
+  // Estado sin dato disponible del backend (campo aditivo ausente).
+  if (!bottlenecks) {
+    return (
+      <motion.section {...wrapperProps}>
+        <div className="flex items-center gap-2 border-b border-white/10 pb-3">
+          <Activity className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+          <h2 className="font-sans text-sm font-semibold text-white">Presión operativa</h2>
+        </div>
+        <p className="mt-3 font-sans text-sm text-slate-300">
+          Indicador no disponible todavía.
+        </p>
+      </motion.section>
+    );
+  }
+
+  const meta = BOTTLENECK_STATUS_META[bottlenecks.status] || BOTTLENECK_STATUS_META.insufficient_data;
+  const hasPeaks = bottlenecks.peakHours && bottlenecks.peakHours.length > 0;
+
+  return (
+    <motion.section {...wrapperProps}>
+      <div className="flex items-center gap-2 border-b border-white/10 pb-3">
+        <Activity className="h-4 w-4 shrink-0" style={{ color: meta.color }} aria-hidden="true" />
+        <h2 className="font-sans text-sm font-semibold text-white">Presión operativa</h2>
+      </div>
+
+      {/* Estado */}
+      <div className="mt-3 flex items-center gap-2">
+        <span
+          className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+          style={{ backgroundColor: meta.color }}
+          aria-hidden="true"
+        />
+        <span className="font-sans text-sm font-semibold text-white">{meta.label}</span>
+      </div>
+      <p className="mt-1 font-sans text-xs leading-snug text-slate-300">{meta.description}</p>
+
+      {/* Datos relevantes */}
+      <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
+        <div className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2">
+          <dt className="font-sans text-slate-400">Cambios de contexto</dt>
+          <dd className="mt-0.5 font-sans font-semibold text-white tabular-nums">
+            {bottlenecks.totalContextSwitches}
+          </dd>
+        </div>
+        <div className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2">
+          <dt className="font-sans text-slate-400">Casos estancados</dt>
+          <dd className="mt-0.5 font-sans font-semibold text-white tabular-nums">
+            {bottlenecks.stalledCaseCount}
+          </dd>
+        </div>
+      </dl>
+
+      {/* Franjas pico, cuando aplica */}
+      {hasPeaks && (
+        <p className="mt-2.5 font-sans text-xs leading-snug text-slate-200">
+          Mayor concentración:{' '}
+          <span className="font-semibold text-white tabular-nums">
+            {bottlenecks.peakHours.map((p) => `${String(p.hourLocal).padStart(2, '0')}:00`).join(', ')}
+          </span>{' '}
+          <span className="text-slate-400">({bottlenecks.peakConcentrationPct}% de los cambios)</span>
+        </p>
+      )}
+
+      {/* Nota metodologica */}
+      <p className="mt-3 rounded-lg border border-white/10 bg-[#060b18]/70 px-3 py-1.5 font-sans text-[11px] leading-snug text-slate-400">
+        {bottlenecks.pressureNote}
+      </p>
+    </motion.section>
+  );
+}
 
 interface StalledCasesFloatingPanelProps {
   stalledCases: CaseSummary[];

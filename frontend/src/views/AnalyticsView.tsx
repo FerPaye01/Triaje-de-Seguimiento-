@@ -9,6 +9,7 @@ import { isCaseStalled } from '../utils/analytics';
 import { LaptopStage } from '../components/LaptopStage';
 import { LaptopAnalyticsScreen } from '../components/LaptopAnalyticsScreen';
 import {
+  BottlenecksPanel,
   StalledCasesFloatingPanel,
   SuggestionsStickyColumn,
 } from '../components/AnalyticsSidePanels';
@@ -67,11 +68,14 @@ export function AnalyticsView({
     <LaptopStage
       topBackdrop={topBackdrop}
       leftPanel={
-        <SuggestionsStickyColumn
-          recommendationsData={recommendationsData}
-          isLoading={isLoadingRecommendations}
-          error={recommendationsError}
-        />
+        <div className="space-y-4">
+          <BottlenecksPanel bottlenecks={analytics?.bottlenecks} />
+          <SuggestionsStickyColumn
+            recommendationsData={recommendationsData}
+            isLoading={isLoadingRecommendations}
+            error={recommendationsError}
+          />
+        </div>
       }
       rightPanel={
         <StalledCasesFloatingPanel
