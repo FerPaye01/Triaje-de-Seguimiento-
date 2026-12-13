@@ -39,6 +39,7 @@ Thumbs.db
 *.log
 tmp/
 .tmp/
+.aistudio/
 # ---- Project-specific: planning doc not tracked (team decision) ----
 # El contenido de responsabilidades por persona vive en el SDD (.kiro/specs y docs/).
 plan de trabajo AWS.md
