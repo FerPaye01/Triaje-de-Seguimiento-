@@ -5,7 +5,8 @@
   "description": "Backend monolito ligero (Lambda api) para Triaje y Analitica Operativa - Hackathon AWS Codigo Facilito 2026",
   "main": "src/handler.js",
   "scripts": {
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "dev:server": "node dev-server.js"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.1189.0",
