@@ -19,6 +19,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
 ## Clasificación de alcance
 
 **MVP OBLIGATORIO (todo lo demás depende de esto):**
+
 - Infra base: región única, tabla DynamoDB `triage_app` On-Demand, Lambda `api` + router + módulo `store`, HTTP API con CORS + throttling de stage (429), AWS Budgets 10/25 USD.
 - `casesModule` (POST/GET/GET{id}/PATCH; emite `case_created` al crear y `subtask_completed` al confirmar `done:true`).
 - `eventsModule` (POST /events `context_switch`; idempotencia por `eventId`, SK `EVENT#<eventId>`).
@@ -29,11 +30,13 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
 - **Pruebas unitarias deterministas OBLIGATORIAS** (ejemplos de Req 5/6/7/8, idempotencia, reutilización triaje, validación salida Bedrock).
 
 **OPCIONAL (solo si sobra tiempo tras el E2E):**
+
 - EventBridge Scheduler + Lambda revisora de estancados (Req 20).
 - Notificación por SES (Req 20).
 - Pruebas por propiedades (las 8 Correctness Properties del diseño).
 
 **DESCARTADO (no implementar — fuera de alcance explícito):**
+
 - `pause_detected` / inferencia de pausas o inactividad (Req 14).
 - Autenticación (userId fijo `demo-user-001`, Req 15).
 - Microservicios, contenedores/Kubernetes, bases de datos adicionales (Req 17.4).
@@ -135,7 +138,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     - **Estimación:** 4.5 h (la transacción añade algo de complejidad sobre un UpdateItem simple).
     - ⚠️ _Riesgo:_ TransactWriteItems exige ambos ítems en la misma tabla (lo están) y manejar el ConditionalCheckFailed como idempotente, no como error.
 
-  - [ ]* 3.4 Pruebas unitarias deterministas de casesModule
+  - [ ]\* 3.4 Pruebas unitarias deterministas de casesModule
     - **Módulos/archivos:** tests de `casesModule` con `store` en memoria (transacción simulada).
     - Nota solo-espacios → 400; `caseId` inexistente → 404; `case_created` se emite al crear; `subtask_completed` se emite una sola vez aunque se repita el PATCH (idempotencia); **atomicidad: si la transacción falla, no queda ni la subtarea en done ni el evento** (todo-o-nada); `updatedAt` cambia al actualizar.
     - **Aceptación:** _Req 1.3, 3.4, 4.3; design (atomicidad TransactWriteItems)_.
@@ -150,7 +153,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     - **Dependencias:** `store` (1.4).
     - **Estimación:** 4 h.
 
-  - [ ]* 4.2 Pruebas unitarias deterministas de eventsModule
+  - [ ]\* 4.2 Pruebas unitarias deterministas de eventsModule
     - Reenviar el mismo `eventId` N veces → un solo registro, todas éxito; `context_switch` sin `caseId` → 400 field `caseId`; falta `occurredAt` → 400.
     - **Aceptación:** _Req 4.3, 4.4, 10.1_.
     - **Dependencias:** 4.1.
@@ -165,7 +168,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     - **Estimación:** 6 h (lógica de ventanas/zona horaria es la más propensa a errores sutiles).
     - ⚠️ _Riesgo:_ conversión de zona horaria y bordes de ventana deslizante; apoyarse en los ejemplos del requisito como casos de prueba.
 
-  - [ ]* 5.2 Pruebas unitarias deterministas de las fórmulas (OBLIGATORIAS en espíritu; marcadas opcionales por ser sub-tarea de test)
+  - [ ]\* 5.2 Pruebas unitarias deterministas de las fórmulas (OBLIGATORIAS en espíritu; marcadas opcionales por ser sub-tarea de test)
     - Req5: 4 casos distintos en 18 min → ≥1; 3 casos en 10 min → 0; 5 eventos mismo caso → 0; solo `case_created` → 0. Req6: AAA → 1 bloque/3 subtareas; A-switch-A → 0; A-B → 0. Req7 (umbral 20): open 25 min → estancado; open 5 min → no; resolved 60 min → resuelto. Req8: `2026-12-13T02:30:00Z` → franja 21; 3 eventos 21:00–21:59 local → franja 21 count 3.
     - **Aceptación:** _Req 5/6/7/8 (ejemplos); 13.4_.
     - **Dependencias:** 5.1.
@@ -190,7 +193,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     - **Estimación:** 5 h (primera integración Bedrock + parseo/validación de JSON del modelo).
     - ⚠️ _Riesgo ALTO:_ el modelo puede devolver JSON imperfecto; invertir en validación robusta y en el prompt. Depende de 1.2.
 
-  - [ ]* 7.2 Pruebas unitarias deterministas de triageModule (Bedrock mockeado)
+  - [ ]\* 7.2 Pruebas unitarias deterministas de triageModule (Bedrock mockeado)
     - Segundo `POST /triage` no invoca Bedrock (reutilización); salida sin enum válido o no parseable → 502 sin persistir.
     - **Aceptación:** _Req 2.3, 2.4_.
     - **Dependencias:** 7.1.
@@ -205,14 +208,14 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     - **Estimación:** 3.5 h.
     - ⚠️ _Riesgo:_ recomendaciones depende del Numeric_Summary de P3; acordar su forma antes (Req 13.2) para no re-trabajar.
 
-  - [ ]* 8.2 Pruebas unitarias deterministas de recommendationModule (Bedrock mockeado)
+  - [ ]\* 8.2 Pruebas unitarias deterministas de recommendationModule (Bedrock mockeado)
     - Exactamente 3 válidas → 200; 2 o 4 ítems, o formato inválido → 502 sin presentar datos inválidos.
     - **Aceptación:** _Req 9.2, 9.3_.
     - **Dependencias:** 8.1.
     - **Estimación:** 1.5 h.
 
 - [ ] 9. (P4) Frontend — SPA + publicación (PUEDE MAQUETAR EN PARALELO con mocks)
-  - [ ] 9.1 Maquetar UI con datos mock (tablero, formulario nota, detalle/subtareas, panel analítica, recomendaciones)
+  - [x] 9.1 Maquetar UI con datos mock (tablero, formulario nota, detalle/subtareas, panel analítica, recomendaciones)
     - Vistas: lista de casos, crear caso (nota), detalle con subtareas y botón de triaje, panel de analítica con los **3 indicadores + gráfico por franja horaria**, bloque de recomendaciones **etiquetado visualmente como sugerencias de IA** (diferenciado de indicadores calculados).
     - **Entregable:** SPA navegable con datos mock, sin API.
     - **Aceptación:** _Req 9.4 (etiqueta IA), 12.1 (muestra los 3 indicadores + gráfico)_.
@@ -295,41 +298,41 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
 ## Tareas OPCIONALES (solo si sobra tiempo tras el E2E — NO implementar durante el MVP)
 
 - [ ] 13. (OPCIONAL) Seguimiento programado de estancados — EventBridge Scheduler + Lambda revisora
-  - [ ]* 13.1 EventBridge Scheduler + Lambda revisora de Stalled_Cases
+  - [ ]\* 13.1 EventBridge Scheduler + Lambda revisora de Stalled_Cases
     - Regla schedule → Lambda que identifica Stalled_Cases periódicamente y registra/muestra alerta. No debe degradar el MVP (el cálculo bajo demanda del Req 7 sigue siendo la fuente).
     - **Aceptación:** _Req 20.1, 20.2_.
     - **Dependencias:** 5.3 (lógica de estancados).
     - **Estimación:** 3 h.
 
-  - [ ]* 13.2 Notificación por SES (opcional dentro de lo opcional)
+  - [ ]\* 13.2 Notificación por SES (opcional dentro de lo opcional)
     - Enviar alerta por SES cuando la vía programada detecta un Stalled_Case; si no se implementa, mostrar en app/logs y documentar.
     - **Aceptación:** _Req 20.3_.
     - **Dependencias:** 13.1.
     - **Estimación:** 2.5 h.
 
 - [ ] 14. (OPCIONAL) Pruebas por propiedades — las 8 Correctness Properties del diseño
-  - [ ]* 14.1 Property 1 — Reutilización de triaje no reinvoca Bedrock
+  - [ ]\* 14.1 Property 1 — Reutilización de triaje no reinvoca Bedrock
     - **Property 1: Reutilización de triaje no reinvoca Bedrock**
     - **Validates: Requirements 2.3**
-  - [ ]* 14.2 Property 2 — Ingesta de eventos idempotente por eventId
+  - [ ]\* 14.2 Property 2 — Ingesta de eventos idempotente por eventId
     - **Property 2: Ingesta de eventos es idempotente por `eventId`**
     - **Validates: Requirements 4.3**
-  - [ ]* 14.3 Property 3 — Dispersión = conteo de ventanas con >3 casos distintos
+  - [ ]\* 14.3 Property 3 — Dispersión = conteo de ventanas con >3 casos distintos
     - **Property 3: Dispersión es el conteo de ventanas con más de 3 casos distintos**
     - **Validates: Requirements 5.1, 5.3**
-  - [ ]* 14.4 Property 4 — `case_created` no afecta la dispersión
+  - [ ]\* 14.4 Property 4 — `case_created` no afecta la dispersión
     - **Property 4: `case_created` no afecta la dispersión**
     - **Validates: Requirements 5.2**
-  - [ ]* 14.5 Property 5 — Índice de enfoque independiente del orden y acotado
+  - [ ]\* 14.5 Property 5 — Índice de enfoque independiente del orden y acotado
     - **Property 5: Índice de enfoque es independiente del orden de entrada y acotado**
     - **Validates: Requirements 6.1, 6.2**
-  - [ ]* 14.6 Property 6 — Resueltos y estancados se cuentan correctamente
+  - [ ]\* 14.6 Property 6 — Resueltos y estancados se cuentan correctamente
     - **Property 6: Resueltos y estancados se cuentan correctamente**
     - **Validates: Requirements 7.1, 7.2**
-  - [ ]* 14.7 Property 7 — El gráfico horario conserva el total y usa horas locales válidas
+  - [ ]\* 14.7 Property 7 — El gráfico horario conserva el total y usa horas locales válidas
     - **Property 7: El gráfico horario conserva el total y usa horas locales válidas**
     - **Validates: Requirements 8.1, 8.3**
-  - [ ]* 14.8 Property 8 — Solo se acepta salida de recomendaciones con exactamente 3 ítems
+  - [ ]\* 14.8 Property 8 — Solo se acepta salida de recomendaciones con exactamente 3 ítems
     - **Property 8: Solo se acepta una salida de recomendaciones con exactamente 3 ítems**
     - **Validates: Requirements 9.2, 9.3**
 
@@ -362,7 +365,21 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     { "id": 10, "tasks": ["10.2"] },
     { "id": 11, "tasks": ["12.1"] },
     { "id": 12, "tasks": ["12.2", "12.3", "12.4"] },
-    { "id": 13, "tasks": ["12.5", "13.1", "14.1", "14.2", "14.3", "14.4", "14.5", "14.6", "14.7", "14.8"] },
+    {
+      "id": 13,
+      "tasks": [
+        "12.5",
+        "13.1",
+        "14.1",
+        "14.2",
+        "14.3",
+        "14.4",
+        "14.5",
+        "14.6",
+        "14.7",
+        "14.8"
+      ]
+    },
     { "id": 14, "tasks": ["13.2"] }
   ]
 }
