@@ -18,18 +18,18 @@ test('5.3: returns Analytics_Indicators with data', async () => {
       kase('B', 'resolved', '2026-12-13T18:00:00Z'),  // resolved
     ],
     events: [
-      ev('context_switch', 'A', '2026-12-14T02:05:00Z', 'e1'), // 21:05 local Bogota
-      ev('subtask_completed', 'A', '2026-12-14T02:10:00Z', 'e2'),
-      ev('subtask_completed', 'A', '2026-12-14T02:12:00Z', 'e3'),
+      ev('context_switch', 'A', '2026-12-13T20:05:00Z', 'e1'), // 15:05 local Bogota, before NOW
+      ev('subtask_completed', 'A', '2026-12-13T20:10:00Z', 'e2'),
+      ev('subtask_completed', 'A', '2026-12-13T20:12:00Z', 'e3'),
     ],
   });
 
   const r = await H.getAnalytics({}, store, { now: NOW, thresholdMinutes: 20 });
   assert.equal(r.statusCode, 200);
   const d = r.body.data;
-  // exact top-level shape of Analytics_Indicators
+  // exact top-level shape of Analytics_Indicators (bottlenecks added additively)
   assert.deepEqual(Object.keys(d).sort(), [
-    'contextSwitches', 'displayTimezone', 'focusIndex', 'hourlyChart', 'resolvedVsStalled',
+    'bottlenecks', 'contextSwitches', 'displayTimezone', 'focusIndex', 'hourlyChart', 'resolvedVsStalled',
   ]);
   assert.equal(d.displayTimezone, 'America/Bogota');
   assert.equal(d.resolvedVsStalled.resolved, 1);
@@ -130,11 +130,44 @@ test('5.3: getNumericSummary returns numbers-only summary shape', async () => {
 // ---------- Default userId ----------
 test('5.3: defaults to demo-user-001 when ctx.userId absent', async () => {
   const store = createFakeStore({
-    events: [ev('context_switch', 'A', '2026-12-14T02:05:00Z', 'e1')],
+    events: [ev('context_switch', 'A', '2026-12-13T20:05:00Z', 'e1')],
   });
   const r = await H.getAnalytics({}, store, { now: NOW });
   assert.equal(r.statusCode, 200);
   // the single event should be grouped in the hourly chart (hour 21 local)
   const sum = r.body.data.hourlyChart.reduce((a, x) => a + x.count, 0);
   assert.equal(sum, 1);
+});
+
+// ---------- Bottlenecks exposed via GET /analytics (additive contract) ----------
+test('5.3: response includes data.bottlenecks and keeps the 5 existing fields', async () => {
+  const store = createFakeStore({
+    cases: [kase('A', 'open', '2026-12-13T19:00:00Z')],
+    events: [ev('context_switch', 'A', '2026-12-13T20:05:00Z', 'e1')],
+  });
+  const r = await H.getAnalytics({}, store, { now: NOW, thresholdMinutes: 20 });
+  assert.equal(r.statusCode, 200);
+  const d = r.body.data;
+  // additive: 5 original fields + bottlenecks
+  assert.deepEqual(Object.keys(d).sort(), [
+    'bottlenecks', 'contextSwitches', 'displayTimezone', 'focusIndex', 'hourlyChart', 'resolvedVsStalled',
+  ]);
+  // bottlenecks shape (status replaces the old insufficientData boolean)
+  assert.deepEqual(Object.keys(d.bottlenecks).sort(), [
+    'activeHours', 'interruptionsByHour', 'peakConcentrationPct', 'peakHours',
+    'pressureNote', 'stalledCaseCount', 'stalledCaseIds', 'status', 'totalContextSwitches',
+  ]);
+});
+
+test('5.3: getNumericSummary still returns exactly the 7 numeric keys (P2 untouched)', async () => {
+  const store = createFakeStore({
+    cases: [kase('A', 'open', '2026-12-13T19:00:00Z')],
+    events: [ev('context_switch', 'A', '2026-12-13T20:05:00Z', 'e1')],
+  });
+  const r = await H.getNumericSummary({}, store, { now: NOW, thresholdMinutes: 20 });
+  const s = r.body.data;
+  assert.deepEqual(Object.keys(s).sort(), [
+    'contextSwitches', 'focusBlocks', 'openCases', 'resolved',
+    'stalled', 'subtasksInBlocks', 'thresholdMinutes',
+  ]);
 });

@@ -139,6 +139,17 @@ function computeFocusIndex(events) {
 }
 
 /**
+ * Single source of truth for the "stalled" rule (Req 7): an open case whose updatedAt is older
+ * than (now - thresholdMinutes). Reused by computeResolvedVsStalled and computeBottlenecks so the
+ * two indicators can never diverge. `nowMs` is a millisecond epoch.
+ */
+function isStalledCase(c, nowMs, thresholdMinutes) {
+  if (c.status !== 'open') return false;
+  const cutoffMs = nowMs - thresholdMinutes * MINUTE_MS;
+  return Date.parse(c.updatedAt) < cutoffMs;
+}
+
+/**
  * Req 7 — Resolved vs Stalled. Calculated on demand.
  * stalled = open cases whose updatedAt is older than (now - thresholdMinutes).
  * `now` is injected for deterministic testing.
@@ -147,7 +158,6 @@ function computeFocusIndex(events) {
  */
 function computeResolvedVsStalled(cases, now, thresholdMinutes = DEFAULT_STALLED_THRESHOLD_MINUTES) {
   const nowMs = typeof now === 'number' ? now : Date.parse(now);
-  const cutoffMs = nowMs - thresholdMinutes * MINUTE_MS;
 
   let resolved = 0;
   let stalled = 0;
@@ -155,10 +165,8 @@ function computeResolvedVsStalled(cases, now, thresholdMinutes = DEFAULT_STALLED
   for (const c of cases) {
     if (c.status === 'resolved') {
       resolved += 1;
-    } else if (c.status === 'open') {
-      if (Date.parse(c.updatedAt) < cutoffMs) {
-        stalled += 1;
-      }
+    } else if (isStalledCase(c, nowMs, thresholdMinutes)) {
+      stalled += 1;
     }
   }
 
@@ -212,13 +220,125 @@ function buildAnalyticsIndicators(cases, events, opts = {}) {
   const focusIndex = computeFocusIndex(events);
   const resolvedVsStalled = computeResolvedVsStalled(cases, now, thresholdMinutes);
   const hourlyChart = computeHourlyChart(events, displayTimezone);
+  const bottlenecks = computeBottlenecks(cases, events, { now, thresholdMinutes, displayTimezone });
 
   return {
     contextSwitches,
     focusIndex,
     resolvedVsStalled,
     hourlyChart,
+    bottlenecks,
     displayTimezone,
+  };
+}
+
+/**
+ * Count context_switch events grouped by local hour (America/Bogota), returned as a Map hour->count.
+ * Reuses localHourInTimezone so the conversion matches the hourly chart (Req 8).
+ */
+function contextSwitchesByHour(events, timeZone) {
+  const counts = new Map();
+  for (const e of events) {
+    if (e.eventType !== 'context_switch') continue;
+    const h = localHourInTimezone(e.occurredAt, timeZone);
+    counts.set(h, (counts.get(h) || 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Bottlenecks — observed operational pressure pattern (originally in the team plan:
+ * "cross stalled cases with hourly distribution of interruptions").
+ *
+ * Scope: HISTORICAL, aggregated by local hour across the whole history (NOT a single day /
+ * jornada). We do NOT attribute specific stalled cases to specific interruptions.
+ * "Interruptions" means ONLY context_switch events (team decision).
+ *
+ * HONESTY: this is presented as an OBSERVED OPERATIONAL PRESSURE PATTERN. It is NOT a causal
+ * relationship and NOT a demonstrated statistical correlation. The fields describe where
+ * context switches concentrate and how many cases are stalled, nothing more.
+ *
+ * SCOPE LIMITATION: operates over the user's FULL history (queryEvents(userId)), NOT a single
+ * day. interruptionsByHour aggregates every date into local hours 0-23. Per-day segmentation is
+ * not implemented here; this matches the scope of the other indicators.
+ *
+ * opts: { now, thresholdMinutes, displayTimezone } (same as the other indicators).
+ *
+ * Returns:
+ * {
+ *   status: 'insufficient_data' | 'no_pressure_observed' | 'inconclusive' | 'pressure_observed',
+ *   totalContextSwitches: int,
+ *   activeHours: int,                       // number of local hours with >=1 context_switch
+ *   interruptionsByHour: [{hourLocal,count}] // sorted asc by hourLocal, only hours with activity
+ *   peakHours: [{hourLocal,count}],          // hour(s) holding the max count (ties included)
+ *   peakConcentrationPct: number,            // % of context switches in the peak hour(s), 0..100
+ *   stalledCaseCount: int,
+ *   stalledCaseIds: string[],                // evidence for explainability
+ *   pressureNote: string                     // neutral methodological disclaimer
+ * }
+ */
+function computeBottlenecks(cases, events, opts = {}) {
+  const displayTimezone = opts.displayTimezone || DEFAULT_DISPLAY_TIMEZONE;
+  const thresholdMinutes =
+    opts.thresholdMinutes != null ? opts.thresholdMinutes : DEFAULT_STALLED_THRESHOLD_MINUTES;
+  const now = opts.now != null ? opts.now : Date.now();
+
+  const pressureNote =
+    'Este indicador identifica la coexistencia de cambios de contexto y casos estancados; ' +
+    'no demuestra causalidad ni correlacion estadistica.';
+
+  // Interruptions (context_switch) grouped by local hour.
+  const byHourMap = contextSwitchesByHour(events, displayTimezone);
+  const interruptionsByHour = [...byHourMap.entries()]
+    .map(([hourLocal, count]) => ({ hourLocal, count }))
+    .sort((a, b) => a.hourLocal - b.hourLocal);
+  const totalContextSwitches = interruptionsByHour.reduce((acc, x) => acc + x.count, 0);
+  const activeHours = interruptionsByHour.length;
+
+  // Peak hour(s): all hours sharing the maximum count (ties included).
+  let peakHours = [];
+  let peakConcentrationPct = 0;
+  if (totalContextSwitches > 0) {
+    const maxCount = Math.max(...interruptionsByHour.map((x) => x.count));
+    peakHours = interruptionsByHour.filter((x) => x.count === maxCount);
+    const peakTotal = peakHours.reduce((acc, x) => acc + x.count, 0);
+    peakConcentrationPct = Math.round((peakTotal / totalContextSwitches) * 1000) / 10; // 1 decimal
+  }
+
+  // Stalled cases: reuse the shared isStalledCase rule so this never diverges from Req 7.
+  const nowMs = typeof now === 'number' ? now : Date.parse(now);
+  const stalledCaseIds = cases
+    .filter((c) => isStalledCase(c, nowMs, thresholdMinutes))
+    .map((c) => c.caseId);
+  const stalledCaseCount = stalledCaseIds.length;
+
+  // Status (cascade, first match wins):
+  //   insufficient_data     -> no events recorded at all (nothing to evaluate)
+  //   pressure_observed     -> context switches AND stalled cases coexist
+  //   inconclusive          -> stalled cases exist but NO context_switch: coexistence
+  //                            pattern cannot be evaluated (stalling is still a real problem)
+  //   no_pressure_observed  -> there are events and no stalled cases (valid result)
+  let status;
+  if (events.length === 0) {
+    status = 'insufficient_data';
+  } else if (stalledCaseCount > 0 && totalContextSwitches > 0) {
+    status = 'pressure_observed';
+  } else if (stalledCaseCount > 0 && totalContextSwitches === 0) {
+    status = 'inconclusive';
+  } else {
+    status = 'no_pressure_observed';
+  }
+
+  return {
+    status,
+    totalContextSwitches,
+    activeHours,
+    interruptionsByHour,
+    peakHours,
+    peakConcentrationPct,
+    stalledCaseCount,
+    stalledCaseIds,
+    pressureNote,
   };
 }
 
@@ -246,6 +366,7 @@ module.exports = {
   computeFocusIndex,
   computeResolvedVsStalled,
   computeHourlyChart,
+  computeBottlenecks,
   localHourInTimezone,
   buildAnalyticsIndicators,
   buildNumericSummary,

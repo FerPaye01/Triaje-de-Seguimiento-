@@ -237,3 +237,124 @@ test('Numeric_Summary: shape and openCases derivation', () => {
   assert.equal(s.resolved, 1);
   assert.equal(s.stalled, 1); // case A open since 19:00, >20 min before 21:00
 });
+
+// ---------- Bottlenecks (observed operational pressure pattern, whole-day) ----------
+const STALLED_NOW = Date.parse('2026-12-13T21:00:00Z');
+
+test('Bottlenecks: interruptions concentrated + stalled cases => pattern with evidence', () => {
+  // All events are BEFORE STALLED_NOW (2026-12-13T21:00:00Z). Bogota is UTC-5, so local hour = UTC-5h.
+  const events = [
+    // context_switch concentrated at local hour 15: 20:xxZ -> 15 local
+    ev('context_switch', 'A', '2026-12-13T20:05:00Z', 'e1'),
+    ev('context_switch', 'B', '2026-12-13T20:20:00Z', 'e2'),
+    ev('context_switch', 'C', '2026-12-13T20:40:00Z', 'e3'),
+    // one interruption at local hour 14: 19:10Z -> 14 local
+    ev('context_switch', 'D', '2026-12-13T19:10:00Z', 'e4'),
+    // non-interruption events must be ignored
+    ev('subtask_completed', 'A', '2026-12-13T20:06:00Z', 'e5'),
+    ev('case_created', 'E', '2026-12-13T20:07:00Z', 'e6'),
+  ];
+  const cases = [kase('A', 'open', '2026-12-13T19:00:00Z')]; // stalled (>20 min before NOW)
+  const r = A.computeBottlenecks(cases, events, { now: STALLED_NOW, thresholdMinutes: 20 });
+
+  assert.equal(r.status, 'pressure_observed');
+  assert.equal(r.totalContextSwitches, 4); // only context_switch counted
+  assert.equal(r.activeHours, 2); // hours 14 and 15
+  assert.deepEqual(r.peakHours, [{ hourLocal: 15, count: 3 }]);
+  assert.equal(r.peakConcentrationPct, 75); // 3 of 4
+  assert.equal(r.stalledCaseCount, 1);
+  assert.deepEqual(r.stalledCaseIds, ['A']);
+  assert.ok(r.pressureNote.length > 0);
+});
+
+test('Bottlenecks: tie in peak hours includes all max hours', () => {
+  const events = [
+    ev('context_switch', 'A', '2026-12-13T19:05:00Z', 'e1'), // 14 local
+    ev('context_switch', 'B', '2026-12-13T19:15:00Z', 'e2'), // 14 local
+    ev('context_switch', 'C', '2026-12-13T20:05:00Z', 'e3'), // 15 local
+    ev('context_switch', 'D', '2026-12-13T20:15:00Z', 'e4'), // 15 local
+  ];
+  const cases = [kase('A', 'open', '2026-12-13T19:00:00Z')];
+  const r = A.computeBottlenecks(cases, events, { now: STALLED_NOW, thresholdMinutes: 20 });
+  assert.equal(r.status, 'pressure_observed');
+  assert.deepEqual(r.peakHours.map((h) => h.hourLocal).sort((a, b) => a - b), [14, 15]);
+  assert.equal(r.peakConcentrationPct, 100); // both peak hours hold all 4
+});
+
+test('Bottlenecks: no events at all => insufficient_data', () => {
+  // even with stalled cases, no events means nothing to evaluate
+  const cases = [kase('A', 'open', '2026-12-13T19:00:00Z')];
+  const r = A.computeBottlenecks(cases, [], { now: STALLED_NOW, thresholdMinutes: 20 });
+  assert.equal(r.status, 'insufficient_data');
+  assert.equal(r.totalContextSwitches, 0);
+  assert.deepEqual(r.peakHours, []);
+  assert.equal(r.peakConcentrationPct, 0);
+});
+
+test('Bottlenecks: stalled cases but NO context_switch => inconclusive', () => {
+  // events exist (subtask_completed / case_created) but no context_switch; cases are stalled
+  const events = [
+    ev('subtask_completed', 'A', '2026-12-13T20:06:00Z', 'e1'),
+    ev('case_created', 'B', '2026-12-13T20:07:00Z', 'e2'),
+  ];
+  const cases = [
+    kase('A', 'open', '2026-12-13T19:00:00Z'),
+    kase('B', 'open', '2026-12-13T19:30:00Z'),
+  ];
+  const r = A.computeBottlenecks(cases, events, { now: STALLED_NOW, thresholdMinutes: 20 });
+  assert.equal(r.status, 'inconclusive');
+  assert.equal(r.totalContextSwitches, 0);
+  assert.equal(r.stalledCaseCount, 2);
+  assert.deepEqual(r.stalledCaseIds.sort(), ['A', 'B']);
+});
+
+test('Bottlenecks: context_switch but no stalled cases => no_pressure_observed', () => {
+  const events = [ev('context_switch', 'A', '2026-12-13T20:05:00Z', 'e1')];
+  const cases = [kase('A', 'open', '2026-12-13T20:59:00Z')]; // 1 min old => not stalled
+  const r = A.computeBottlenecks(cases, events, { now: STALLED_NOW, thresholdMinutes: 20 });
+  assert.equal(r.status, 'no_pressure_observed');
+  assert.equal(r.stalledCaseCount, 0);
+  assert.equal(r.totalContextSwitches, 1); // interruptions still counted as evidence
+});
+
+test('Bottlenecks: events but no switches and no stalled => no_pressure_observed', () => {
+  const events = [ev('subtask_completed', 'A', '2026-12-13T20:06:00Z', 'e1')];
+  const cases = [kase('A', 'resolved', '2026-12-13T10:00:00Z')];
+  const r = A.computeBottlenecks(cases, events, { now: STALLED_NOW, thresholdMinutes: 20 });
+  assert.equal(r.status, 'no_pressure_observed');
+  assert.equal(r.stalledCaseCount, 0);
+  assert.equal(r.totalContextSwitches, 0);
+});
+
+test('Bottlenecks: timezone — 02:30Z counts in local hour 21', () => {
+  const events = [ev('context_switch', 'A', '2026-12-13T02:30:00Z', 'e1')];
+  const cases = [kase('A', 'open', '2026-12-13T00:00:00Z')];
+  const r = A.computeBottlenecks(cases, events, { now: STALLED_NOW, thresholdMinutes: 20 });
+  assert.equal(r.interruptionsByHour[0].hourLocal, 21);
+});
+
+test('Bottlenecks: context_switch without caseId still counts in hourly totals', () => {
+  const noCase = { eventId: 'e1', eventType: 'context_switch', userId: 'demo-user-001', occurredAt: '2026-12-13T20:05:00Z' };
+  const cases = [kase('A', 'open', '2026-12-13T19:00:00Z')];
+  const r = A.computeBottlenecks(cases, [noCase], { now: STALLED_NOW, thresholdMinutes: 20 });
+  assert.equal(r.totalContextSwitches, 1);
+});
+
+test('Bottlenecks: present in buildAnalyticsIndicators without breaking existing fields', () => {
+  const ind = A.buildAnalyticsIndicators([], [], { now: STALLED_NOW, thresholdMinutes: 20 });
+  // the 5 original fields remain, plus bottlenecks
+  assert.deepEqual(Object.keys(ind).sort(), [
+    'bottlenecks', 'contextSwitches', 'displayTimezone', 'focusIndex', 'hourlyChart', 'resolvedVsStalled',
+  ]);
+});
+
+test('Numeric_Summary unchanged: still exactly 7 numeric keys (P2 untouched)', () => {
+  const cases = [kase('A', 'open', '2026-12-13T19:00:00Z')];
+  const events = [ev('context_switch', 'A', '2026-12-13T20:05:00Z', 'e1')];
+  const s = A.buildNumericSummary(cases, events, { now: STALLED_NOW, thresholdMinutes: 20 });
+  assert.deepEqual(Object.keys(s).sort(), [
+    'contextSwitches', 'focusBlocks', 'openCases', 'resolved',
+    'stalled', 'subtasksInBlocks', 'thresholdMinutes',
+  ]);
+  for (const k of Object.keys(s)) assert.equal(typeof s[k], 'number');
+});
