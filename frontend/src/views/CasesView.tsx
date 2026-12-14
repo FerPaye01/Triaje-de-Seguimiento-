@@ -207,6 +207,8 @@ export function CasesView({
               data-cases-scroll-region="true"
               className="nocturne-scroll mt-3.5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-2"
             >
+              {/* Con error de carga no se muestra el estado vacio: no sabemos si hay casos. */}
+              {!listError && (
               <CasesList
                 cases={filteredCases}
                 selectedCaseId={selectedCaseId}
@@ -219,6 +221,7 @@ export function CasesView({
                   setSearchQuery('');
                 }}
               />
+              )}
             </div>
           </div>
 

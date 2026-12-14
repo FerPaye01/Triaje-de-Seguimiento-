@@ -233,6 +233,8 @@ export function LaptopAnalyticsScreen({
   const subtasksInBlocks = analytics?.focusIndex.subtasksInBlocks ?? 0;
   const focusInsufficientData = Boolean(analytics?.focusIndex.insufficientData);
   const displayTimezone = analytics?.displayTimezone || DISPLAY_TIMEZONE;
+  // Sin indicadores (cargando o error de API) se muestra "—", no ceros que parezcan datos reales.
+  const hasNoData = isLoadingAnalytics || !analytics;
 
   const priorityCounts = useMemo(() => {
     let high = 0;
@@ -338,7 +340,7 @@ export function LaptopAnalyticsScreen({
             className="my-[0.25cqw] font-display font-extralight leading-none text-[#7CC8FF] tabular-nums"
             style={{ fontSize: 'clamp(26px, 6.6cqw, 56px)' }}
           >
-            {isLoadingAnalytics ? '—' : <AnimatedCountUp value={resolvedCount} />}
+            {hasNoData ? '—' : <AnimatedCountUp value={resolvedCount} />}
           </div>
 
           <MiniSparkline values={sparkValues} color="#7CC8FF" />
@@ -357,7 +359,7 @@ export function LaptopAnalyticsScreen({
               >
                 ESTANCADOS
               </h2>
-              <WidgetInfoButton definition="Casos pendientes sin actividad registrada por más de 20 minutos." />
+              <WidgetInfoButton definition={`Casos pendientes sin actividad registrada por más de ${thresholdMinutes} minutos.`} />
             </div>
             <p className="mt-0.5 font-sans text-[12px] leading-tight text-[#8FA2C4] tabular-nums">
               Umbral: {thresholdMinutes} min
@@ -368,7 +370,7 @@ export function LaptopAnalyticsScreen({
             className="my-[0.25cqw] font-display font-extralight leading-none text-[#FF8A3D] tabular-nums"
             style={{ fontSize: 'clamp(26px, 6.6cqw, 56px)' }}
           >
-            {isLoadingAnalytics ? '—' : <AnimatedCountUp value={stalledCount} />}
+            {hasNoData ? '—' : <AnimatedCountUp value={stalledCount} />}
           </div>
 
           <MiniSparkline
@@ -392,7 +394,7 @@ export function LaptopAnalyticsScreen({
             <WidgetInfoButton definition="Tramos de 20 minutos con más de 3 cambios entre casos distintos." />
           </div>
 
-          {isLoadingAnalytics ? (
+          {hasNoData ? (
             <div
               className="my-[0.25cqw] font-display font-extralight leading-none text-white tabular-nums"
               style={{ fontSize: 'clamp(26px, 6.6cqw, 56px)' }}
@@ -405,7 +407,7 @@ export function LaptopAnalyticsScreen({
                 Datos insuficientes
               </span>
               <p className="font-sans text-[11px] leading-tight text-[#8FA2C4]">
-                Mínimo 4 cambios de caso
+                Sin cambios de caso registrados
               </p>
             </div>
           ) : (
@@ -452,7 +454,7 @@ export function LaptopAnalyticsScreen({
           <div className="min-h-0 flex-1">
             <HourlyActivityChart
               hourlyChart={analytics?.hourlyChart || []}
-              isLoading={isLoadingAnalytics}
+              isLoading={hasNoData}
             />
           </div>
         </motion.article>
@@ -472,7 +474,7 @@ export function LaptopAnalyticsScreen({
           </div>
           <div className="min-h-0 flex-1">
             <FocusBlocksSummary
-              isLoading={isLoadingAnalytics}
+              isLoading={hasNoData}
               insufficientData={focusInsufficientData}
               focusBlocks={focusBlocks}
               subtasksInBlocks={subtasksInBlocks}

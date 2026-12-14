@@ -193,68 +193,6 @@ export function StalledCasesFloatingPanel({
   );
 }
 
-function deriveStickyTitle(text: string, idx: number): string {
-  const lower = text.toLowerCase();
-  if (lower.includes('estancad')) {
-    return 'Atiende primero los estancados';
-  }
-  if (lower.includes('dispers') || lower.includes('contexto') || lower.includes('lotes')) {
-    return 'Agrupa casos por lotes';
-  }
-  if (lower.includes('enfoque') || lower.includes('subtarea') || lower.includes('bloque')) {
-    return 'Consolida bloques de enfoque';
-  }
-  return `Acción recomendada ${idx + 1}`;
-}
-
-function formatStickySentence(text: string, maxWords = 14): string {
-  const clean = text.trim();
-  const words = clean.split(/\s+/);
-  if (words.length <= maxWords) return clean;
-
-  const stalledMatch = clean.match(/los\s+(\d+)\s+casos\s+estancados\s+\(más\s+de\s+(\d+)\s+min/i);
-  if (stalledMatch) {
-    return `Atiende primero los ${stalledMatch[1]} casos estancados (+${stalledMatch[2]} min) antes de abrir tareas nuevas.`;
-  }
-
-  const switchMatch = clean.match(/reducir\s+los\s+(\d+)\s+episodios\s+de\s+dispersión/i);
-  if (switchMatch) {
-    const n = Number(switchMatch[1]);
-    return `Agrupa la atención por lotes para reducir ${n} ${n === 1 ? 'episodio' : 'episodios'} de dispersión entre casos.`;
-  }
-
-  const focusMatch = clean.match(/llevas\s+(\d+)\s+bloque\(s\)\s+con\s+(\d+)\s+subtareas/i);
-  if (focusMatch) {
-    const blocks = Number(focusMatch[1]);
-    const subtasks = Number(focusMatch[2]);
-    return `Llevas ${blocks} ${blocks === 1 ? 'bloque' : 'bloques'} (${subtasks} ${subtasks === 1 ? 'subtarea' : 'subtareas'}); cierra tareas seguidas antes de cambiar de caso.`;
-  }
-
-  const sliced = words.slice(0, maxWords);
-  const trailingStopWords = new Set([
-    'de',
-    'en',
-    'con',
-    'para',
-    'por',
-    'a',
-    'y',
-    'o',
-    'el',
-    'la',
-    'los',
-    'las',
-    'del',
-    'al',
-    'un',
-    'una',
-  ]);
-  while (sliced.length > 6 && trailingStopWords.has(sliced[sliced.length - 1].toLowerCase())) {
-    sliced.pop();
-  }
-  return `${sliced.join(' ').replace(/[,:;.\-]+$/, '')}.`;
-}
-
 interface SuggestionsStickyColumnProps {
   recommendationsData: RecommendationsResponse | null;
   isLoading: boolean;
@@ -338,8 +276,11 @@ export function SuggestionsStickyColumn({
 
       {items.slice(0, 3).map((text, idx) => {
         const rotation = NOTE_ROTATIONS[idx % NOTE_ROTATIONS.length];
-        const title = deriveStickyTitle(text, idx);
-        const body = formatStickySentence(text, 14);
+        // Se muestra el texto del backend tal cual: un titulo inferido por palabras clave
+        // contradecia el contenido ("Atiende primero los estancados" sobre "No hay casos estancados")
+        // y el recorte a 14 palabras alteraba la recomendacion de la IA.
+        const title = `Recomendación ${idx + 1}`;
+        const body = text.trim();
 
         return (
           <motion.article
