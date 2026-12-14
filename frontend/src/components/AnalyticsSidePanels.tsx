@@ -331,7 +331,11 @@ export function SuggestionsStickyColumn({
             <h3 className="font-hand text-[20px] font-semibold leading-tight text-[#2A2115]">
               {title}
             </h3>
-            <p className="mt-1 font-sans text-[13px] leading-snug text-[#1B1B1B]">
+            {/* overflowWrap: una palabra o URL larga sin espacios no desborda la nota. */}
+            <p
+              className="mt-1 whitespace-pre-line font-sans text-[13px] leading-snug text-[#1B1B1B]"
+              style={{ overflowWrap: 'anywhere' }}
+            >
               {body}
             </p>
           </motion.article>

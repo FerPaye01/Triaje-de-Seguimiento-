@@ -266,3 +266,9 @@ test('HTTP client: usa exactamente las 8 rutas REST y maneja errores 429/502 del
   const defaultClient = createApiClient();
   assert.equal(defaultClient.mode, 'mock');
 });
+
+test('createApiClient: modo real sin URL falla en lugar de caer al mock', () => {
+  assert.throws(() => createApiClient({ mode: 'real', baseUrl: '' }), /VITE_API_BASE_URL/);
+  assert.throws(() => createApiClient({ mode: 'real', baseUrl: '   ' }), /VITE_API_BASE_URL/);
+  assert.equal(createApiClient({ mode: 'real', baseUrl: 'http://127.0.0.1:4000' }).mode, 'real');
+});

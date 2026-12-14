@@ -307,7 +307,11 @@ export function createApiClient(options: {
 } = {}): ApiClient {
   const mode = options.mode || API_MODE;
   const baseUrl = (options.baseUrl ?? API_BASE_URL).trim().replace(/\/+$/, '');
-  if (mode === 'real' && baseUrl) {
+  if (mode === 'real') {
+    // Sin URL no se degrada al mock: sería una app "real" mostrando datos simulados.
+    if (!baseUrl) {
+      throw new Error('Modo de API "real" sin URL base: configura VITE_API_BASE_URL.');
+    }
     return createHttpClient({
       baseUrl,
       sessionId: options.sessionId,

@@ -5,6 +5,8 @@ import type { HourlyChartBucket } from '../types/triaje';
 interface HourlyActivityChartProps {
   hourlyChart: HourlyChartBucket[];
   isLoading: boolean;
+  /** No hay indicadores porque la carga falló. */
+  isUnavailable?: boolean;
 }
 
 interface ChartPoint {
@@ -41,6 +43,7 @@ function buildSmoothSvgPath(points: ChartPoint[]): string {
 export function HourlyActivityChart({
   hourlyChart = [],
   isLoading,
+  isUnavailable = false,
 }: HourlyActivityChartProps) {
   const prefersReducedMotion = useReducedMotion();
   const [hoveredHour, setHoveredHour] = useState<number | null>(null);
@@ -109,14 +112,28 @@ export function HourlyActivityChart({
 
   if (isLoading) {
     return (
-      <div className="h-full w-full animate-pulse rounded-lg bg-white/[0.04]" />
+      <div
+        role="status"
+        aria-label="Cargando actividad por hora"
+        className="h-full w-full animate-pulse rounded-lg bg-white/[0.04]"
+      />
+    );
+  }
+
+  // Sin indicadores por un error de la API: no se muestra como "cargando" indefinidamente
+  // ni como "sin actividad" (sería un dato falso).
+  if (isUnavailable) {
+    return (
+      <div className="flex h-full items-center justify-center font-sans text-xs text-slate-400">
+        Actividad no disponible
+      </div>
     );
   }
 
   if (totalEvents === 0) {
     return (
       <div className="flex h-full items-center justify-center font-sans text-xs text-slate-400">
-        Sin actividad registrada en las últimas 24 h
+        Sin actividad registrada hoy
       </div>
     );
   }

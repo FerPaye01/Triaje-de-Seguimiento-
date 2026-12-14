@@ -44,12 +44,19 @@ Pruebas y build del frontend:
 
 ```powershell
 cd frontend
-node --import tsx --test src/utils/analytics.test.ts src/utils/bottlenecks.test.ts src/services/api.test.ts
-npm run lint      # tsc --noEmit
-npm run build     # genera frontend/dist
+npm test             # pruebas unitarias y de render (src/**/*.test.ts[x])
+npm run lint         # tsc --noEmit
+npm run test:build   # matriz de builds reales: combinaciones validas e invalidas de configuracion
+
+# Produccion: exige API real con URL https; si falta o es invalida, el build se detiene.
+$env:VITE_API_MODE = "real"; $env:VITE_API_BASE_URL = "https://<api-id>.execute-api.us-east-2.amazonaws.com"
+npm run build        # genera frontend/dist
+
+# Demo explicita con datos simulados en el navegador (sin VITE_API_MODE ni VITE_API_BASE_URL)
+npm run build:demo
 ```
 
-> **Importante para el build de producción:** Vite incrusta `VITE_API_MODE` y `VITE_API_BASE_URL` en el bundle **en tiempo de build**. Si se construye sin `VITE_API_MODE=real` y una `VITE_API_BASE_URL` válida, la app publicada usa el **modo demo con datos simulados**. Para comprobarlo, la barra superior muestra "API real" o "Demo".
+> Vite incrusta `VITE_API_MODE` y `VITE_API_BASE_URL` en el bundle **en tiempo de build**. La configuración se valida al arrancar `vite` y al construir (`src/config/apiConfig.ts`): `npm run build` nunca produce un bundle con datos simulados, y en ningún modo una configuración incompleta cae al mock en silencio. La barra superior muestra "API real" o "Demo".
 
 ## Estructura del código
 
@@ -147,8 +154,8 @@ Frontend (`frontend/.env.example`, leídas en build):
 
 | Variable | Uso | Default |
 |---|---|---|
-| `VITE_API_MODE` | `mock` o `real` | `mock` |
-| `VITE_API_BASE_URL` | URL base HTTPS de la API, sin `/` final; requerida con `real` | vacío |
+| `VITE_API_MODE` | `mock` o `real`. `npm run build` exige `real`; `npm run build:demo` no lo admite | `mock` solo en `npm run dev` |
+| `VITE_API_BASE_URL` | URL absoluta de la API; https obligatorio en producción (http solo localhost en desarrollo); requerida con `real` | vacío |
 | `VITE_STALLED_THRESHOLD_MINUTES` | Umbral mostrado en modo mock | `20` |
 
 ## Propiedades de corrección implementadas

@@ -332,7 +332,7 @@ export function LaptopAnalyticsScreen({
               RESUELTOS
             </h2>
             <WidgetInfoButton
-              definition="Casos marcados como resueltos dentro de la jornada operativa."
+              definition="Total de casos marcados como resueltos (todo el historial, no solo hoy)."
             />
           </div>
 
@@ -391,7 +391,7 @@ export function LaptopAnalyticsScreen({
             >
               DISPERSIÓN
             </h2>
-            <WidgetInfoButton definition="Tramos de 20 minutos con más de 3 cambios entre casos distintos." />
+            <WidgetInfoButton definition="Tramos de 20 minutos de hoy en los que pasaste por más de 3 casos distintos." />
           </div>
 
           {hasNoData ? (
@@ -448,13 +448,14 @@ export function LaptopAnalyticsScreen({
               </span>
             </div>
             <WidgetInfoButton
-              definition={`Acciones operativas distribuidas por franja horaria en zona ${displayTimezone}.`}
+              definition={`Acciones registradas hoy por hora local, en zona ${displayTimezone}.`}
             />
           </div>
           <div className="min-h-0 flex-1">
             <HourlyActivityChart
               hourlyChart={analytics?.hourlyChart || []}
-              isLoading={hasNoData}
+              isLoading={isLoadingAnalytics}
+              isUnavailable={!isLoadingAnalytics && !analytics}
             />
           </div>
         </motion.article>
@@ -470,7 +471,7 @@ export function LaptopAnalyticsScreen({
             >
               ÍNDICE DE ENFOQUE
             </h2>
-            <WidgetInfoButton definition="Cantidad de bloques continuos de 2 o más subtareas completadas en el mismo caso." />
+            <WidgetInfoButton definition="Bloques de hoy con 2 o más subtareas completadas seguidas en el mismo caso, sin cambiar de caso entre ellas." />
           </div>
           <div className="min-h-0 flex-1">
             <FocusBlocksSummary

@@ -1,4 +1,5 @@
 import type { ApiMode, LampFilter, LampPaletteEntry } from '../types/triaje';
+import { resolveApiConfig, runtimeTargetFor } from './apiConfig';
 
 const env: Record<string, string | undefined> =
   typeof import.meta !== 'undefined' && (import.meta as { env?: Record<string, string | undefined> }).env
@@ -12,9 +13,15 @@ export const DISPLAY_TIMEZONE = 'America/Bogota';
 export const STALLED_THRESHOLD_MINUTES =
   Number.isFinite(parsedThreshold) && parsedThreshold > 0 ? parsedThreshold : 20;
 
-export const API_BASE_URL = String(env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
-export const API_MODE: ApiMode =
-  env.VITE_API_MODE === 'real' && API_BASE_URL.length > 0 ? 'real' : 'mock';
+// Validada también en vite.config.ts (al arrancar `vite` y al construir). Aquí se vuelve a validar
+// en ejecución: una configuración inválida lanza ApiConfigError en lugar de caer al mock.
+const runtimeEnv = env as Record<string, string | boolean | undefined>;
+export const API_CONFIG = resolveApiConfig(runtimeEnv, runtimeTargetFor({
+  DEV: runtimeEnv.DEV === true || runtimeEnv.DEV === undefined,
+  MODE: typeof runtimeEnv.MODE === 'string' ? runtimeEnv.MODE : undefined,
+}));
+export const API_BASE_URL = API_CONFIG.baseUrl;
+export const API_MODE: ApiMode = API_CONFIG.mode;
 export const IS_MOCK_MODE = API_MODE === 'mock';
 
 export const LAPTOP_SCENE_IMAGE = '/assets/aistudio/Mesa_laptop.jpg_f2243a9a.jpeg';

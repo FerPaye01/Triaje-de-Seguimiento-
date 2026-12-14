@@ -2,9 +2,18 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
+import {buildTargetFor, resolveApiConfig} from './src/config/apiConfig.ts';
 
-export default defineConfig(() => {
+export default defineConfig(({command, mode}) => {
+  // Validación temprana de la configuración de API: `npm run build` exige API real con URL https;
+  // `npm run build:demo` es siempre mock; `npm run dev` usa mock salvo VITE_API_MODE="real".
+  // Una configuración inválida detiene vite aquí, antes de servir o generar el bundle.
+  // loadEnv combina los archivos .env* del modo con las variables VITE_* del entorno.
+  const target = buildTargetFor(command, mode);
+  const apiConfig = resolveApiConfig(loadEnv(mode, __dirname, 'VITE_'), target);
+  console.log(`[api-config] build=${target} modo=${apiConfig.mode}${apiConfig.baseUrl ? ` url=${apiConfig.baseUrl}` : ''}`);
+
   return {
     plugins: [
       react(),

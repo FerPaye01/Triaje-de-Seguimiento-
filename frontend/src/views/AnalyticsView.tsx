@@ -90,7 +90,7 @@ export function AnalyticsView({
           className="border-t border-white/[0.08] pt-3.5 text-center"
         >
           <p className="font-sans text-[13px] leading-relaxed text-slate-400">
-            Esta pantalla resume tu jornada operativa: compara casos resueltos frente a estancados tras {threshold} minutos sin avance, mide episodios de dispersión, cuenta bloques continuos de subtareas y muestra actividad horaria ({analytics?.displayTimezone || 'America/Bogota'}) para generar 3 recomendaciones.
+            Esta pantalla compara el total de casos resueltos con los casos abiertos estancados tras {threshold} minutos sin avance y, para la jornada de hoy ({analytics?.displayTimezone || 'America/Bogota'}), mide episodios de dispersión, cuenta bloques continuos de subtareas y muestra la actividad por hora. Con esos números se generan 3 recomendaciones.
           </p>
         </footer>
       }
