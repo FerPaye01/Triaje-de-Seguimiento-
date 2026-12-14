@@ -1,47 +1,93 @@
-# Triaje y Analítica Operativa - Backend Lambda
+# Triaje y Analítica Operativa
 
-Monolito ligero serverless para el Hackathon Código Facilito AWS (diciembre 2026).
+Aplicación serverless para el Hackathon Código Facilito AWS (diciembre 2026): registrar casos operativos, triarlos con IA (Amazon Bedrock, Nova 2 Lite), completar subtareas y ver analítica de la jornada con recomendaciones de IA.
 
-## Arquitectura
+- **Backend** (raíz del repo): una Lambda monolito con router interno y módulos (`casesModule`, `triageModule`, `eventsModule`, `analyticsModule`, `recommendationModule`), DynamoDB On-Demand (tabla única PK/SK) y Bedrock vía API Converse.
+- **Frontend** (`frontend/`): SPA React 19 + Vite 8 + Tailwind 4 (aporte de P4). Funciona en modo `mock` (backend simulado en el navegador) o `real` (llama a la API HTTP).
 
-- **Lambda monolito**: Una función Lambda con módulos internos (`casesModule`, `triageModule`, `eventsModule`, `analyticsModule`, `recommendationModule`)
-- **API Gateway HTTP API**: API pública con throttling configurado
-- **DynamoDB On-Demand**: Tabla única con patrón PK/SK
-- **Amazon Bedrock**: Para triaje y recomendaciones con IA
-- **Sin frontend**: El frontend será implementado separadamente
+## Estado (candidata a despliegue)
+
+| Área | Estado |
+|---|---|
+| Backend: casos, triaje, eventos, analítica, recomendaciones | Implementado; 172 pruebas unitarias/contrato pasan (`npm test`), Bedrock simulado |
+| Frontend | Implementado; 20 pruebas pasan, `tsc --noEmit` limpio, `vite build` exitoso |
+| Recorrido E2E en la UI contra el backend local | Validado (crear caso → triaje → subtareas → cambio de contexto → analítica → presión operativa → recomendaciones → resolver) |
+| Contra AWS real (Lambda, API Gateway, DynamoDB, Bedrock) | **No validado** desde este repositorio |
+| Publicación del frontend (S3 + CloudFront) | **No implementada**: no hay recursos ni script para ello |
+
+El detalle de lo pendiente para producción está en [`docs/aws-audit.md`](docs/aws-audit.md) (sección "Preparación para despliegue").
+
+## Desarrollo local (sin AWS)
+
+Requisitos: Node.js 22+ (probado con Node 26).
+
+```powershell
+# Backend: dependencias y pruebas
+npm ci
+npm test
+
+# Backend local: router real + memoryStore + Bedrock SIMULADO, solo en 127.0.0.1
+node dev-server.js            # http://127.0.0.1:4000 (puerto con DEV_PORT)
+
+# Frontend contra el backend local
+cd frontend
+npm ci
+$env:VITE_API_MODE = "real"; $env:VITE_API_BASE_URL = "http://127.0.0.1:4000"
+npx vite --port 3000 --host 127.0.0.1
+```
+
+`dev-server.js` guarda los datos en memoria (se pierden al reiniciar) y nunca llama a AWS: el triaje y las recomendaciones que devuelve llevan el prefijo `[SIMULADO-DEV]`. Se niega a arrancar con `NODE_ENV=production`.
+
+Pruebas y build del frontend:
+
+```powershell
+cd frontend
+node --import tsx --test src/utils/analytics.test.ts src/utils/bottlenecks.test.ts src/services/api.test.ts
+npm run lint      # tsc --noEmit
+npm run build     # genera frontend/dist
+```
+
+> **Importante para el build de producción:** Vite incrusta `VITE_API_MODE` y `VITE_API_BASE_URL` en el bundle **en tiempo de build**. Si se construye sin `VITE_API_MODE=real` y una `VITE_API_BASE_URL` válida, la app publicada usa el **modo demo con datos simulados**. Para comprobarlo, la barra superior muestra "API real" o "Demo".
 
 ## Estructura del código
 
 ```
 src/
 ├── handler.js              # Handler principal Lambda
-├── config.js              # Configuración de contexto
-├── bedrock.js             # Cliente y prompts de Bedrock
-├── router.js              # Router interno por ruta
-├── http.js                # Utilidades HTTP (ok, fail, notFound)
+├── config.js               # Contexto a partir de variables de entorno
+├── bedrock.js              # Cliente Bedrock (Converse), prompts y validación de salida
+├── router.js               # Router interno por método + ruta
+├── http.js                 # Envoltura {data}/{error}, parseo de body
+├── user/resolveUserTimeZone.js
 ├── store/
-│   └── dynamoStore.js     # Cliente DynamoDB y funciones CRUD
-└── modules/               # Módulos lógicos
-    ├── casesModule.js     # CRUD de casos (P1)
-    ├── triageModule.js    # Triaje con Bedrock (P2)
-    ├── eventsModule.js    # Ingesta de eventos (P3)
-    ├── analyticsModule.js # Cálculo de indicadores (P3)
-    └── recommendationModule.js # Recomendaciones con IA (P2)
+│   ├── dynamoStore.js      # DynamoDB (transacciones atómicas para eventos internos)
+│   └── memoryStore.js      # Store en memoria (pruebas y dev-server)
+└── modules/
+    ├── casesModule.js      # Casos; emite case_created y subtask_completed (P1)
+    ├── triageModule.js     # Triaje con Bedrock y reutilización (P2)
+    ├── eventsModule.js     # Ingesta idempotente de eventos (P3)
+    ├── analyticsModule.js  # Indicadores y presión operativa (P3)
+    └── recommendationModule.js # 3 recomendaciones con IA (P2)
+dev-server.js               # Servidor HTTP local de desarrollo (sin AWS)
+frontend/                   # SPA React + Vite (P4)
+scripts/                    # Despliegue y limpieza de infraestructura (PowerShell + AWS CLI)
+tests/                      # Pruebas node:test del backend
 ```
 
-## API Endpoints
+## API
 
-- `POST /cases` - Crear caso con nota operativa
-- `GET /cases` - Listar casos del usuario demo
-- `GET /cases/{caseId}` - Obtener detalle de caso
-- `PATCH /cases/{caseId}` - Actualizar status o subtarea
-- `POST /cases/{caseId}/triage` - Generar triaje con IA
-- `POST /events` - Registrar eventos de actividad (solo `context_switch`)
-- `GET /analytics` - Calcular indicadores operativos
-- `POST /recommendations` - Generar 3 recomendaciones de IA
-- `GET /health` - Health check
+Contrato completo en [`docs/api-contract.md`](docs/api-contract.md).
+
+- `POST /cases` · `GET /cases` · `GET /cases/{caseId}` · `PATCH /cases/{caseId}`
+- `POST /cases/{caseId}/triage` - triaje con IA (se reutiliza si ya existe)
+- `POST /events` - eventos de actividad; el frontend solo envía `context_switch`
+- `GET /analytics` - indicadores de la jornada y presión operativa (`bottlenecks`)
+- `POST /recommendations` - exactamente 3 recomendaciones de IA
+- `GET /health`
 
 ## Despliegue
+
+> Los scripts crean y modifican recursos AWS con costo. **Su ejecución requiere la autorización del propietario de la cuenta.** Antes de ejecutarlos, revisar [`docs/aws-audit.md`](docs/aws-audit.md).
 
 ### 1. Configurar AWS CLI
 ```powershell
@@ -57,52 +103,68 @@ En AWS Console > Bedrock > Model access, habilitar:
 - **Por confirmar por el propietario de la cuenta AWS:** que ese modelo esté disponible y habilitado en la cuenta y en la región `us-east-2` (y en las regiones destino del perfil `us.`). Esto **no se ha verificado desde el repositorio**; si no está habilitado, triaje y recomendaciones responden `502 AI_ERROR`.
 - **Solo se soporta Nova 2 Lite.** `deploy-infra.ps1` acepta únicamente `us.amazon.nova-2-lite-v1:0` o `amazon.nova-2-lite-v1:0` (lista cerrada en el script y en el template), porque el IAM solo permite `bedrock:InvokeModel` sobre ese modelo. Usar otro modelo implica ampliar el IAM del template y revisar `src/bedrock.js`.
 
-### 3. Desplegar infraestructura completa
+### 3. Desplegar infraestructura completa (backend)
 ```powershell
 .\scripts\deploy-infra.ps1 -Region us-east-2
 ```
+Crea la tabla DynamoDB, el rol IAM, la Lambda, la HTTP API y un bucket S3 para el código. **No publica el frontend.**
 
 ### 4. Actualizar solo código Lambda (si la infra ya existe)
 ```powershell
 .\scripts\deploy-lambda.ps1 -Region us-east-2
 ```
 
-### 5. Limpiar recursos
+### 5. Frontend
+No hay recursos ni script de publicación. Hasta que se definan (ver auditoría), el build se genera con:
+```powershell
+cd frontend
+$env:VITE_API_MODE = "real"; $env:VITE_API_BASE_URL = "https://<api-id>.execute-api.us-east-2.amazonaws.com"
+npm ci; npm run build      # resultado en frontend/dist
+```
+
+### 6. Limpiar recursos
 ```powershell
 .\scripts\cleanup-infra.ps1 -Region us-east-2
 ```
 
 ## Variables de entorno
 
-Copiar `.env.example` a `.env` para desarrollo local:
+Backend (`.env.example` en la raíz; la Lambda las recibe del template):
 
-```bash
-AWS_REGION=us-east-2
-TABLE_NAME=triage_app
-BEDROCK_MODEL_ID=us.amazon.nova-2-lite-v1:0
-STALLED_THRESHOLD_MINUTES=20
-DISPLAY_TIMEZONE=America/Bogota
-DEMO_USER_ID=demo-user-001
-```
+| Variable | Uso | Default |
+|---|---|---|
+| `AWS_REGION` / `AWS_DEFAULT_REGION` | Región de DynamoDB y Bedrock | `us-east-2` |
+| `TABLE_NAME` | Tabla DynamoDB | `triage_app` |
+| `BEDROCK_MODEL_ID` | Modelo o perfil de inferencia; vacío => 502 `AI_ERROR` sin llamar a Bedrock | vacío |
+| `STALLED_THRESHOLD_MINUTES` | Umbral de caso estancado | `20` |
+| `DEFAULT_TIME_ZONE` / `DISPLAY_TIMEZONE` | Zona por defecto del usuario | `America/Bogota` |
+| `DEMO_USER_ID` | Usuario fijo (sin autenticación) | `demo-user-001` |
+| `DEV_PORT` | Solo `dev-server.js` | `4000` |
+
+Frontend (`frontend/.env.example`, leídas en build):
+
+| Variable | Uso | Default |
+|---|---|---|
+| `VITE_API_MODE` | `mock` o `real` | `mock` |
+| `VITE_API_BASE_URL` | URL base HTTPS de la API, sin `/` final; requerida con `real` | vacío |
+| `VITE_STALLED_THRESHOLD_MINUTES` | Umbral mostrado en modo mock | `20` |
 
 ## Propiedades de corrección implementadas
 
-1. **Reutilización de triaje**: No se invoca Bedrock para casos ya triados
-2. **Idempotencia de eventos**: Por `eventId` con `ConditionExpression`
-3. **Atomicidad de subtareas**: `TransactWriteItems` para `subtask_completed`
-4. **Validación de salida IA**: Bedrock output validado con estructura
-5. **Cálculos de analítica**: Fórmulas puras según design.md
+1. **Reutilización de triaje**: no se invoca Bedrock para casos ya triados.
+2. **Idempotencia de eventos**: por `eventId` con `ConditionExpression`.
+3. **Atomicidad**: `case_created` y `subtask_completed` se escriben en la misma transacción que el caso.
+4. **Validación de salida IA**: prioridad en enum, subtareas no vacías, exactamente 3 recomendaciones; respuestas vacías, truncadas (`stopReason`) o no parseables => 502 `AI_ERROR`.
+5. **Analítica**: fórmulas puras y deterministas (dispersión E7, enfoque, resueltos/estancados, gráfico horario por zona del usuario, presión operativa).
 
-## Próximos pasos para la demo
+## Limitaciones conocidas
 
-1. **Frontend SPA**: Implementar interfaz en React/Vue/Angular
-2. **Despliegue frontend**: S3 + CloudFront
-3. **AWS Budgets**: Configurar alertas en USD 10 y 25
-4. **Pruebas end-to-end**: Validar flujo completo
+- Sin autenticación: usuario fijo `demo-user-001`; la API es pública (CORS `*`), protegida solo por throttling.
+- Casos estancados calculados bajo demanda (sin EventBridge/SES).
+- `strict` de TypeScript no está activado en el frontend.
 
 ## Notas técnicas
 
-- **Throttling**: API Gateway tiene límites de rate/burst configurados
-- **Seguridad**: IAM de permiso mínimo, sin credenciales en frontend
-- **Costo**: DynamoDB On-Demand, Bedrock bajo demanda, Lambda por invocación
-- **Timezones**: UTC en almacenamiento, `America/Bogota` en visualización
+- **Throttling**: la stage de la HTTP API declara rate 5 / burst 10.
+- **Timezones**: UTC en almacenamiento; zona del usuario (default `America/Bogota`) en analítica.
+- **Costo**: DynamoDB On-Demand, Lambda por invocación, Bedrock por tokens (el único costo variable relevante).

@@ -122,3 +122,57 @@ Ordenadas por impacto/costo. **Ninguna aplicada; requieren decisión y acción d
 > **Nota:** `scripts/deploy-infra.ps1` contiene una ruta de PATH embebida con un nombre de usuario
 > local (`C:\Users\Jagt\...AWSCLIV2`). No es un riesgo de seguridad, pero es frágil entre máquinas;
 > conviene que el dueño lo parametrice. Observación de código, no acción nuestra.
+
+---
+
+## Preparación para despliegue (auditoría final, 14 dic 2026)
+
+> Método: validación local completa más lectura estática de `scripts/*.ps1`. **No se desplegó nada, no
+> se ejecutaron scripts de infraestructura, no se invocó Bedrock real ni se modificó ningún recurso AWS.**
+
+### A. Funciona y está demostrado localmente
+
+| Qué | Cómo se demostró |
+|---|---|
+| Backend completo (casos, triaje, eventos, analítica, presión operativa, recomendaciones) | 172 pruebas `node:test` pasan (`npm test`), con `memoryStore` y Bedrock simulado |
+| Contrato Converse de `bedrock.js` (modelId, inferenceConfig, `stopReason`, JSON inválido, errores del cliente) | `tests/bedrockConverse.test.js` y afines, con cliente simulado |
+| Coherencia modelo ↔ IAM ↔ parámetros del template | `tests/deployInfraConsistency.test.js` (lectura estática del script) |
+| Frontend | 20 pruebas, `tsc --noEmit` limpio, `vite build` exitoso (JS 456 kB / 139 kB gzip) |
+| Integración frontend ↔ backend desde la UI real | Recorrido automatizado en Edge contra `vite` (modo `real`) + `dev-server.js`: 52/52 comprobaciones (crear caso, validación, triaje, prioridad/subtareas/borrador, completar subtareas, `context_switch`, indicadores, presión operativa, recomendaciones, resolver y ver actualizaciones, recarga) |
+| Estados de carga, error y vacío | 25/25 comprobaciones con fallos de red y respuestas 400/404/502 simuladas en el navegador |
+| Repositorio | Sin secretos ni `.env` versionados (historial incluido); `node_modules`/`dist` ignorados; lockfiles consistentes (`npm ci` limpio) |
+
+### B. Implementado pero NO validado contra servicios reales
+
+- **Lambda + API Gateway:** el handler y el router se prueban con eventos simulados; no se ha invocado la Lambda desplegada ni se han verificado los CORS/throttling reales.
+- **DynamoDB:** `dynamoStore` (incluidas las transacciones `TransactWriteItems`) se prueba con un cliente simulado; nunca contra la tabla real.
+- **Bedrock / Nova 2 Lite:** la forma de la petición y de la respuesta Converse está simulada. No se ha comprobado la calidad del JSON que devuelve el modelo real, ni si `maxTokens: 1000` alcanza.
+- **Scripts de despliegue:** solo lectura estática; nunca ejecutados en esta revisión.
+
+### C. Depende de configuración o autorización del propietario de AWS
+
+1. Habilitar `us.amazon.nova-2-lite-v1:0` en la cuenta y en `us-east-2` (y regiones destino del perfil `us.`).
+2. Autorizar y ejecutar `deploy-infra.ps1` (crea DynamoDB, IAM, Lambda, HTTP API y bucket S3 de código).
+3. Crear un **AWS Budget** con alerta (el template no lo crea).
+4. Decidir y crear el **hosting del frontend** (S3 privado + CloudFront con OAC, según el diseño): **no existe** en el template ni en ningún script.
+5. Con la URL de la API ya creada, construir el frontend con `VITE_API_MODE=real` y `VITE_API_BASE_URL=<url>` (si no, se publica en modo demo).
+6. Restringir `AllowOrigins` de CORS al dominio de CloudFront cuando exista.
+7. Confirmar que el rol IAM y el throttling desplegados coinciden con el template.
+
+### D. Riesgos técnicos y de costo pendientes
+
+| ID | Riesgo | Severidad | Recomendación |
+|---|---|---|---|
+| C1 | `/recommendations` invoca Bedrock en cada llamada y la API es pública (sin auth, CORS `*`); el throttling (5 rps) limita la tasa, no el total diario | Alta | Budget con alerta; concurrencia reservada en la Lambda o límite menor en esa ruta; cachear por ventana de tiempo |
+| C2 | Sin AWS Budget en el template | Alta | Crear Budget antes de exponer la URL |
+| R-FE | Sin hosting del frontend: el producto no es accesible para usuarios finales tras `deploy-infra.ps1` | Alta (bloqueante para demo pública) | Definir S3 + CloudFront (tareas 9.3 / 12.3) |
+| R-BUILD | El build sin `VITE_API_MODE=real` publica datos simulados sin error visible (solo la etiqueta "Demo") | Media | Documentado; construir con las variables y verificar la etiqueta "API real" |
+| R-EV | `POST /events` acepta `case_created` y `subtask_completed` desde cualquier cliente (decisión de diseño, Req 4.1); como no hay auth, se pueden falsear indicadores, y `case_created` ni siquiera exige que el caso exista | Media | Si se acepta el cambio de contrato: limitar `POST /events` a `context_switch` (los otros tipos los emite `casesModule` sin pasar por el endpoint) |
+| R-LAMBDA-PKG | `deploy-lambda.ps1` corre `npm ci --prefix` en un directorio sin `package-lock.json`, así que falla y cae a `npm install`: versiones no fijadas en el paquete de la Lambda | Media | Copiar `package-lock.json` al directorio de staging y usar `npm ci --omit=dev` |
+| R-PS | Los `try/catch` alrededor de comandos `aws` no detectan fallos de forma fiable (un comando nativo no lanza excepción; en Windows PowerShell 5.1 solo ocurre al redirigir stderr). En una cuenta nueva, la creación del bucket de código podría depender de la versión de PowerShell | Media | Comprobar `$LASTEXITCODE` tras cada comando `aws`; probar primero en una cuenta o región de prueba |
+| R-DATA | `cleanup-infra.ps1` borra el stack y, con él, la tabla DynamoDB (sin `DeletionPolicy`): los datos se pierden | Baja (intencional post-demo) | Exportar datos si se necesitan antes de limpiar |
+| C3 | Logs sin retención | Baja | Retención de 7 días en el log group |
+| R-TS | TypeScript del frontend sin `strict` | Baja | Activarlo fuera de esta entrega |
+| R-DEV | El script `dev` del frontend escucha en `0.0.0.0` (expone el servidor de desarrollo en la red local) | Baja | Usar `--host 127.0.0.1` salvo necesidad |
+
+No se estiman costos en dólares: no se verificaron tarifas vigentes de Nova 2 Lite ni volúmenes esperados.

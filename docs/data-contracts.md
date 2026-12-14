@@ -53,15 +53,27 @@ Tres tipos: `case_created` (produce BACKEND al crear caso), `subtask_completed` 
   "focusIndex": { "focusBlocks": 1, "subtasksInBlocks": 3, "insufficientData": false },
   "resolvedVsStalled": { "resolved": 4, "stalled": 2, "thresholdMinutes": 20 },
   "hourlyChart": [ { "hourLocal": 21, "count": 3 }, { "hourLocal": 22, "count": 1 } ],
+  "bottlenecks": {
+    "status": "pressure_observed",
+    "totalContextSwitches": 3,
+    "activeHours": 1,
+    "interruptionsByHour": [ { "hourLocal": 21, "count": 3 } ],
+    "peakHours": [ { "hourLocal": 21, "count": 3 } ],
+    "peakConcentrationPct": 100,
+    "stalledCaseCount": 2,
+    "pressureNote": "Este indicador identifica la coexistencia de cambios de contexto y casos estancados; no demuestra causalidad ni correlacion estadistica."
+  },
   "displayTimezone": "America/Bogota"
 }
 ```
 
-- `contextSwitches.value`: conteo de ventanas de 20 min con más de 3 `caseId` distintos en eventos `context_switch` (NO cuenta `case_created`).
+- `contextSwitches.value` (contrato E7): conteo de ventanas de 20 min con más de 3 `caseId` distintos en eventos `context_switch` (NO cuenta `case_created`). Una ventana por instante de inicio distinto (`occurredAt` único); pertenencia por `occurredAt` en `[inicio, inicio+20min]`. `insufficientData: true` solo si no hay ningún `context_switch`; con 1 o más, `value: 0` es un resultado válido.
+- `bottlenecks` (aditivo, P3): `status` ∈ `insufficient_data` (sin eventos) · `pressure_observed` (estancados y cambios de contexto) · `inconclusive` (estancados sin cambios de contexto) · `no_pressure_observed` (eventos y cero estancados). Es un patrón observado, no causalidad.
+- `displayTimezone`: zona efectiva del usuario (default `America/Bogota`); `hourlyChart` y la ventana del día se calculan en esa zona.
 - `focusIndex`: bloques de 2+ `subtask_completed` consecutivos del mismo `caseId` sin `context_switch` intermedio. Nunca minutos inferidos.
 - `resolvedVsStalled.stalled`: casos `open` con `updatedAt` anterior a `now - thresholdMinutes`. Cálculo bajo demanda.
-- `hourlyChart.hourLocal`: 0–23 en `America/Bogota`.
-- `insufficientData: true` cuando no hay eventos suficientes para un cálculo defendible.
+- `hourlyChart.hourLocal`: 0–23 en `displayTimezone`.
+- `focusIndex.insufficientData: true` con menos de 2 `subtask_completed`.
 
 ## Numeric_Summary (produce P3 · consume P2)
 
