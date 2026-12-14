@@ -29,6 +29,8 @@ frontend/build/
 coverage/
 .nyc_output/
 *.lcov
+# Reportes y capturas del recorrido E2E (e2e/run.mjs)
+e2e/.artifacts/
 # ---- Editor / OS ----
 .vscode/
 .idea/
