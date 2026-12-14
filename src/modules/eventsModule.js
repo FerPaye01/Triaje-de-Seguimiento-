@@ -10,8 +10,10 @@ async function ingest(event, store, ctx) {
     const { eventId, eventType, userId, caseId, sessionId, occurredAt } = body;
 
     // Validaciones básicas
-    if (!eventId || !eventType || !userId || !occurredAt) {
-      return fail(400, 'VALIDATION_ERROR', 'eventId, eventType, userId, and occurredAt are required');
+    // Contrato (tarea 4.1 / Req 10): campo faltante => 400 indicando cual en `field`.
+    const missing = ['eventId', 'eventType', 'userId', 'occurredAt'].find((f) => !body[f]);
+    if (missing) {
+      return fail(400, 'VALIDATION_ERROR', 'eventId, eventType, userId, and occurredAt are required', missing);
     }
 
     // Validar que el userId sea el demo user
