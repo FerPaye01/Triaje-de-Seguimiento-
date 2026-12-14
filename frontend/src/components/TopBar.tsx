@@ -1,12 +1,14 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { Info, Plus } from 'lucide-react';
+import { Info, LampDesk, Plus } from 'lucide-react';
 import { IS_MOCK_MODE } from '../config/config';
 import type { ActiveView } from '../types/triaje';
 
 interface TopBarProps {
   activeView: ActiveView;
   onNavigate: (view: ActiveView) => void;
+  /** Abre la guía de uso (recorrido de primera visita). */
+  onOpenGuide?: () => void;
   onOpenNewCase: () => void;
 }
 
@@ -15,7 +17,7 @@ const NAV_ITEMS: Array<{ id: ActiveView; label: string }> = [
   { id: 'analytics', label: 'Analítica' },
 ];
 
-export function TopBar({ activeView, onNavigate, onOpenNewCase }: TopBarProps) {
+export function TopBar({ activeView, onNavigate, onOpenNewCase, onOpenGuide }: TopBarProps) {
   const [hoverOpen, setHoverOpen] = useState(false);
   const [focusOpen, setFocusOpen] = useState(false);
   const [pinnedOpen, setPinnedOpen] = useState(false);
@@ -76,6 +78,7 @@ export function TopBar({ activeView, onNavigate, onOpenNewCase }: TopBarProps) {
               <button
                 key={item.id}
                 type="button"
+                data-tour={`nav-${item.id}`}
                 onClick={() => onNavigate(item.id)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`relative shrink-0 whitespace-nowrap py-1 text-sm font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--lamp-color)] focus-visible:ring-offset-2 focus-visible:ring-offset-[#04060c] ${
@@ -138,8 +141,23 @@ export function TopBar({ activeView, onNavigate, onOpenNewCase }: TopBarProps) {
             )}
           </div>
 
+          {onOpenGuide && (
+            <button
+              type="button"
+              data-tour="guide"
+              onClick={onOpenGuide}
+              aria-label="Ver la guía de uso"
+              title="Guía de uso"
+              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-white/15 bg-white/[0.05] px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--lamp-color)] sm:inline-flex"
+            >
+              <LampDesk className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Guía</span>
+            </button>
+          )}
+
           <button
             type="button"
+            data-tour="new-case"
             onClick={onOpenNewCase}
             aria-label="Nuevo caso"
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-950 transition-colors duration-150 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--lamp-color)] focus-visible:ring-offset-2 focus-visible:ring-offset-[#04060c] sm:px-4"

@@ -201,7 +201,48 @@
   background: rgba(148, 163, 184, 0.48);
 }
 
+/* Guía de primera visita: la flecha se dibuja como un trazo de lápiz al entrar en cada paso */
+@keyframes guiaTrazo {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes guiaPunta {
+  0%,
+  70% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.guia-trazo {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: guiaTrazo 520ms cubic-bezier(0.45, 0, 0.2, 1) 120ms forwards;
+}
+
+.guia-punta {
+  animation: guiaPunta 680ms ease-out forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .guia-trazo {
+    animation: none;
+    stroke-dasharray: none;
+    stroke-dashoffset: 0;
+  }
+
+  .guia-punta {
+    animation: none;
+    opacity: 1;
+  }
+
   .casos-backdrop-sharp,
   .analitica-backdrop-sharp {
     animation: none;

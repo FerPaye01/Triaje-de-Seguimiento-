@@ -4,6 +4,8 @@ import { Check, CheckCircle2, Copy, Loader2, Sparkles, StickyNote, X } from 'luc
 import type { CaseItem } from '../types/triaje';
 import { formatRelativeMinutes, formatShortDateLocal } from '../utils/time';
 import { CaseStatusPill, PrioritySignalBars } from './StatusAndPriority';
+import { CaseTrace } from './CaseTrace';
+import { TaskFilament } from './TaskFilament';
 import { StickyNoteModal } from './StickyNoteModal';
 
 interface CaseDetailContentProps {
@@ -200,8 +202,6 @@ function CaseDetailInner({
   const nowMs = Date.now();
   const subtasks = Array.isArray(caseDetail.subtasks) ? caseDetail.subtasks : [];
   const completedCount = subtasks.filter((s) => s.done).length;
-  const progressPct =
-    subtasks.length > 0 ? Math.round((completedCount / subtasks.length) * 100) : 0;
   const hasTriage = Boolean(caseDetail.triageResult);
   const draftText = caseDetail.triageResult?.customerUpdateDraft || '';
   const isResolved = caseDetail.status === 'resolved';
@@ -242,18 +242,18 @@ function CaseDetailInner({
       aria-label={`Detalle del caso ${caseDetail.caseId}`}
       className="divide-y divide-white/[0.1]"
     >
-      {/* Bloque a) Cabecera: ID mono + píldora de estado + transición única a resolved */}
-      <motion.div {...blockMotion(0)} className="px-6 py-5 sm:px-7">
+      {/* Bloque a) Cabecera: píldora de estado + rastro del caso + transición única a resolved */}
+      {/* relative z-30: el panel del rastro debe quedar por encima de los bloques siguientes */}
+      <motion.div {...blockMotion(0)} className="relative z-30 px-6 py-5 sm:px-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="font-mono text-[12px] font-semibold text-slate-300 tabular-nums">
-              {caseDetail.caseId}
-            </span>
             <CaseStatusPill
               status={caseDetail.status}
               updatedAt={caseDetail.updatedAt}
               nowMs={nowMs}
             />
+            {/* Rastro: ID completo, fechas y estado, a un clic y sin ocupar la cabecera */}
+            <CaseTrace caseDetail={caseDetail} />
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -316,7 +316,7 @@ function CaseDetailInner({
       </motion.div>
 
       {/* Bloque c) Fila Triaje: solo permite generar si aún no existe triageResult */}
-      <motion.div {...blockMotion(2)} className="px-6 py-4 sm:px-7">
+      <motion.div {...blockMotion(2)} data-tour="triage" className="px-6 py-4 sm:px-7">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2 text-[14px] font-medium text-white">
             <Sparkles
@@ -430,20 +430,12 @@ function CaseDetailInner({
         </div>
 
         {subtasks.length > 0 && (
-          <div
-            role="progressbar"
-            aria-valuenow={progressPct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-label="Progreso de subtareas"
-            className="mt-2.5 h-[4px] w-full overflow-hidden rounded-full bg-white/10"
-          >
-            <div
-              className="h-full rounded-full transition-all duration-300 ease-out"
-              style={{
-                width: `${progressPct}%`,
-                backgroundColor: 'var(--lamp-color)',
-              }}
+          <div className="mt-3">
+            <TaskFilament
+              done={completedCount}
+              total={subtasks.length}
+              size="full"
+              showLabel={false}
             />
           </div>
         )}

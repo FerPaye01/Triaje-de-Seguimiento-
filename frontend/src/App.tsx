@@ -15,6 +15,8 @@ import { TopBar } from './components/TopBar';
 import { NewCaseModal } from './components/NewCaseModal';
 import { CasesView } from './views/CasesView';
 import { AnalyticsView } from './views/AnalyticsView';
+import { GuidedTour, useFirstVisitGuide } from './components/GuidedTour';
+import type { GuideStep } from './components/GuidedTour';
 
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('cases');
@@ -57,6 +59,9 @@ export default function App() {
   // Focos de esta pestaña en orden de clic (ver focusQueue.ts). El backend decide si cada foco es
   // un cambio real de caso activo y registra context_switch; el cliente no escribe eventos.
   const focusQueueRef = useRef(createFocusQueue((caseId) => apiClient.focusCase(caseId)));
+
+  // Guía de primera visita: se abre sola la primera vez y luego desde el botón "Guía".
+  const guide = useFirstVisitGuide();
 
   const activeLamp = getLampPalette(lampFilter);
 
@@ -308,6 +313,17 @@ export default function App() {
     }
   };
 
+  // Los pasos que señalan la lista o el detalle necesitan la vista de Casos montada.
+  // No se selecciona ningún caso: abrir uno registraría un cambio de contexto real en la analítica.
+  const handleGuideStep = (step: GuideStep) => {
+    const needsCasesView = step.targets.some((t) =>
+      ['case-list', 'triage', 'case-detail'].includes(t)
+    );
+    if (needsCasesView && activeView !== 'cases') {
+      setActiveView('cases');
+    }
+  };
+
   const handleOpenCaseFromAnalytics = (caseId: string) => {
     setActiveView('cases');
     handleSelectCase(caseId);
@@ -325,6 +341,7 @@ export default function App() {
           activeView={activeView}
           onNavigate={handleNavigate}
           onOpenNewCase={() => setIsNewCaseOpen(true)}
+          onOpenGuide={guide.open}
         />
 
         <main className="relative w-full flex-1">
@@ -374,6 +391,8 @@ export default function App() {
         onSubmit={handleCreateCase}
         isSubmitting={isCreatingCase}
       />
+
+      <GuidedTour isOpen={guide.isOpen} onClose={guide.close} onStep={handleGuideStep} />
     </div>
   );
 }

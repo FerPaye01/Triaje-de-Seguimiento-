@@ -205,6 +205,7 @@ export function CasesView({
 
             <div
               data-cases-scroll-region="true"
+              data-tour="case-list"
               className="nocturne-scroll mt-3.5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-2"
             >
               {/* Con error de carga no se muestra el estado vacio: no sabemos si hay casos. */}
@@ -246,7 +247,7 @@ export function CasesView({
               </div>
             </div>
 
-            <div className="nocturne-scroll relative z-10 lg:max-h-full lg:overflow-y-auto">
+            <div data-tour="case-detail" className="nocturne-scroll relative z-10 lg:max-h-full lg:overflow-y-auto">
               <CaseDetailPanel
                 caseDetail={selectedCaseDetail}
                 isLoading={isLoadingDetail}
