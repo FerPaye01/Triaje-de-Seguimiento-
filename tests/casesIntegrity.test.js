@@ -200,3 +200,19 @@ test('URI malformada en un parametro de ruta => 400 controlado (no excepcion)', 
     assert.equal(res.body.error.code, 'VALIDATION_ERROR');
   }
 });
+
+// ---------- Cabecera opcional x-session-id ----------
+test('x-session-id valido se guarda en case_created y subtask_completed; invalido o enorme => null', async () => {
+  const store = seededStore();
+  await call(store, 'POST', '/cases', { note: 'con sesion' }, { 'x-session-id': 'sess-abc123' });
+  await call(store, 'POST', '/cases', { note: 'sesion invalida' }, { 'x-session-id': 'sess con espacios #1' });
+  await call(store, 'PATCH', '/cases/case-1', { subtaskId: 'st-1', done: true }, { 'x-session-id': 'x'.repeat(LIMITS.SESSION_ID_MAX_CHARS + 1) });
+  await call(store, 'PATCH', '/cases/case-1', { subtaskId: 'st-2', done: true }, { 'x-session-id': 'sess-patch' });
+
+  const events = await store.queryEvents(USER);
+  const created = events.filter((e) => e.eventType === 'case_created').map((e) => e.sessionId).sort();
+  assert.deepEqual(created, [null, 'sess-abc123'].sort());
+  const bySubtask = Object.fromEntries(events.filter((e) => e.eventType === 'subtask_completed').map((e) => [e.eventId, e.sessionId]));
+  assert.equal(bySubtask['evt-case-1-st-1'], null, 'la sesion demasiado larga no se persiste');
+  assert.equal(bySubtask['evt-case-1-st-2'], 'sess-patch');
+});

@@ -278,7 +278,7 @@ function runStoreContract(test, label, makeStore) {
 
     const state = await store.getFocusState(userId);
     assert.equal(state.activeCaseId, 'case-p2');
-    assert.equal(state.activeSince, '2026-12-14T10:05:00.000Z');
+    assert.equal(state.activeSince, '2026-12-14T10:00:00.000Z', 'la creacion no mueve la base del orden');
     assert.equal(state.version, 2);
     const types = (await store.queryEvents(userId)).map((e) => e.eventType).sort();
     assert.deepEqual(types, ['case_created', 'context_switch']);
@@ -296,6 +296,28 @@ function runStoreContract(test, label, makeStore) {
     const res = await store.completeSubtaskAtomic(userId, 'case-nd', 'st-1', subtaskEvent(userId, 'case-nd', 'st-1'), '2026-12-14T10:05:00.000Z');
     assert.equal(res.duplicate, false);
     assert.equal(res.caseItem.subtasks[0].done, true);
+  });
+
+  t('foco tras una creacion con reloj atrasado: el context_switch sigue siendo posterior al anterior', async () => {
+    const store = await makeStore();
+    const userId = uniqueUser('create-skew');
+    await store.putCase(caseFixture(userId, 'case-q1'));
+    await store.focusCaseAtomic(userId, 'case-q1', { now: '2026-12-14T10:00:00.000Z', eventId: 'evt-switch-q1' });
+    // Creacion en una instancia con el reloj 1 min atrasado.
+    const c = caseFixture(userId, 'case-q2', { subtasks: [] });
+    await store.createCaseWithEventAtomic(c, { eventId: 'evt-case-q2-created', eventType: 'case_created', userId, caseId: 'case-q2', occurredAt: '2026-12-14T09:59:00.000Z', sessionId: null });
+    const back = await store.focusCaseAtomic(userId, 'case-q1', { now: '2026-12-14T09:59:30.000Z', eventId: 'evt-switch-q1b' });
+    assert.equal(back.switched, true);
+    assert.equal(back.event.occurredAt, '2026-12-14T10:00:00.001Z');
+  });
+
+  t('createCaseWithEventAtomic sin estado previo: activeSince = hora de la creacion', async () => {
+    const store = await makeStore();
+    const userId = uniqueUser('create-first');
+    const c = caseFixture(userId, 'case-f0', { subtasks: [] });
+    await store.createCaseWithEventAtomic(c, { eventId: 'evt-case-f0-created', eventType: 'case_created', userId, caseId: 'case-f0', occurredAt: '2026-12-14T08:00:00.000Z', sessionId: null });
+    const state = await store.getFocusState(userId);
+    assert.deepEqual({ a: state.activeCaseId, s: state.activeSince, v: state.version }, { a: 'case-f0', s: '2026-12-14T08:00:00.000Z', v: 1 });
   });
 
   t('putEvent: idempotente por eventId', async () => {

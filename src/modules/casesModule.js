@@ -1,6 +1,6 @@
 const crypto = require('node:crypto');
 const { ok, fail, conflict, parseJsonBody, failParse, readCaseId } = require('../http');
-const { LIMITS, isValidId, isValidIdempotencyKey, getHeader } = require('../validation');
+const { LIMITS, isValidId, isValidIdempotencyKey, isValidSessionId, getHeader } = require('../validation');
 const { ConflictError } = require('../errors');
 const { requestNowIso } = require('../clock');
 
@@ -16,6 +16,13 @@ function newRandomCaseId() {
 function caseIdFromIdempotencyKey(userId, key) {
   const digest = crypto.createHash('sha256').update(`${userId}:${key}`).digest('hex');
   return `case-${digest.slice(0, 32)}`;
+}
+
+// Cabecera opcional `x-session-id` (metadato del evento). Un valor con formato invalido o demasiado
+// largo no rechaza la operacion de negocio: se guarda null para no persistir datos no validados.
+function sessionIdFromHeader(event) {
+  const value = getHeader(event, 'x-session-id');
+  return isValidSessionId(value) ? value : null;
 }
 
 function conflictResponse(err) {
@@ -75,7 +82,7 @@ async function create(event, store, ctx) {
       userId,
       caseId,
       occurredAt: now,
-      sessionId: getHeader(event, 'x-session-id') || null,
+      sessionId: sessionIdFromHeader(event),
     };
 
     const result = await store.createCaseWithEventAtomic(caseItem, eventItem);
@@ -180,7 +187,7 @@ async function update(event, store, ctx) {
         userId: ctx.demoUserId,
         caseId,
         occurredAt: now,
-        sessionId: getHeader(event, 'x-session-id') || null,
+        sessionId: sessionIdFromHeader(event),
       };
 
       // status (si viene) se aplica en la MISMA transaccion que la subtarea.

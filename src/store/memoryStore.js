@@ -61,7 +61,8 @@ function createMemoryStore(seed = {}) {
     focusStates.set(caseItem.userId, {
       userId: caseItem.userId,
       activeCaseId: caseItem.caseId,
-      activeSince: eventItem.occurredAt,
+      // Igual que dynamoStore (if_not_exists): la creacion no mueve la base del orden de los context_switch.
+      activeSince: prev?.activeSince ?? eventItem.occurredAt,
       version: (prev?.version || 0) + 1,
     });
     return { created: true, caseItem: clone(caseItem) };

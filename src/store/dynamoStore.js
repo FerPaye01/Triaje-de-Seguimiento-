@@ -115,11 +115,14 @@ function createDynamoStore({ tableName, region, docClient: injectedDocClient } =
           // El caso recien creado pasa a ser el caso activo (la UI lo abre), SIN context_switch:
           // case_created ya representa ese momento (Req 5.2). Incrementa version para que un foco
           // concurrente que leyo el estado anterior se reevalue.
+          // activeSince solo se fija si no existe: es la base del orden de los context_switch
+          // (nextFocusInstant) y la hora de esta creacion podria ser anterior al ultimo cambio si el
+          // reloj de esta instancia va atrasado.
           {
             Update: {
               TableName: tableName,
               Key: { PK: userPk(caseItem.userId), SK: FOCUS_STATE_SK },
-              UpdateExpression: 'SET #userId = :userId, #active = :caseId, #since = :since ADD #version :one',
+              UpdateExpression: 'SET #userId = :userId, #active = :caseId, #since = if_not_exists(#since, :since) ADD #version :one',
               ExpressionAttributeNames: {
                 '#userId': 'userId',
                 '#active': 'activeCaseId',

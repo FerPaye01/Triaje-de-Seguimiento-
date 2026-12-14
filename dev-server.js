@@ -108,7 +108,8 @@ const server = http.createServer((req, chunksRes) => {
     };
     try {
       const result = await router.dispatch(event, store, ctxForRequest());
-      chunksRes.writeHead(result.statusCode, { 'Content-Type': 'application/json', ...CORS });
+      // Se conservan las cabeceras del modulo (p. ej. idempotent-replayed), como en API Gateway.
+      chunksRes.writeHead(result.statusCode, { ...CORS, 'content-type': 'application/json', ...(result.headers || {}) });
       chunksRes.end(result.body || '');
     } catch (err) {
       chunksRes.writeHead(500, { 'Content-Type': 'application/json', ...CORS });

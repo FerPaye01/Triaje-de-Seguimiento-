@@ -5,7 +5,9 @@
 //
 // Item: PK = USER#<userId>, SK = STATE#focus
 //   { userId, activeCaseId, activeSince, version }
-// - activeSince: instante del ultimo cambio de caso activo (context_switch o creacion).
+// - activeSince: instante del ultimo context_switch (o de la primera creacion de caso si aun no
+//   hubo ninguno). Una creacion cambia activeCaseId pero no activeSince, para que el orden de los
+//   context_switch no dependa del reloj de la instancia que creo el caso.
 // - version: contador para concurrencia optimista; cada escritura lo incrementa.
 
 const FOCUS_STATE_SK = 'STATE#focus';

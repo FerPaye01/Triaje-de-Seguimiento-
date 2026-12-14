@@ -346,6 +346,7 @@ test('createCaseWithEventAtomic: la transaccion incluye el estado de foco (SET a
   const upd = items[2].Update;
   assert.deepEqual(upd.Key, { PK: `USER#${USER}`, SK: 'STATE#focus' });
   assert.match(upd.UpdateExpression, /ADD #version :one/);
+  assert.match(upd.UpdateExpression, /#since = if_not_exists\(#since, :since\)/, 'la creacion no sobrescribe activeSince');
   assert.equal(upd.ExpressionAttributeValues[':caseId'], 'case-9');
   assert.equal(upd.ExpressionAttributeValues[':since'], '2026-12-14T11:00:00.000Z');
 });
