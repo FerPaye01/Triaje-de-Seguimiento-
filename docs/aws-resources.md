@@ -9,7 +9,7 @@
 | Servicio | Propósito | Config mínima | Permisos IAM | Factores de costo | Prueba mínima | Evitar costos residuales | Responsable |
 |---|---|---|---|---|---|---|---|
 | DynamoDB | Almacén único (casos, eventos, triaje) | Tabla `triage_app`, On-Demand, PK+SK | CRUD sobre ARN de la tabla | Request On-Demand + almacenamiento | PutItem/Query de prueba | Borrar la tabla al terminar | P1 |
-| Lambda | Monolito `api` | Runtime, handler, memoria baja, timeout ~10s | Ejecución + DynamoDB + Bedrock + Logs | Invocaciones + GB-s | Invocar con evento de prueba | Borrar función y rol | P1 |
+| Lambda | Monolito `api` | Runtime `nodejs22.x`, handler, 512 MB, timeout 30 s (template) | Ejecución + DynamoDB + Bedrock + Logs | Invocaciones + GB-s | Invocar con evento de prueba | Borrar función y rol | P1 |
 | API Gateway HTTP API | Exponer la API | Rutas → Lambda, CORS, **throttling de stage (rate+burst)** | Invocar Lambda | Por solicitud | `curl` a cada ruta; probar 429 al exceder | Borrar la API | P1 |
 | Bedrock | Triaje y recomendaciones | Modelo habilitado en la región | `bedrock:InvokeModel` sobre el modelo | Tokens de entrada/salida | 1 invocación de triaje | Controlar invocaciones (solo bajo demanda + reutilización + throttling) | P2 |
 | S3 | Hospedar frontend estático | Bucket privado (origen) | Acceso vía CloudFront OAC | Almacenamiento + requests | Subir y servir index | Vaciar y borrar bucket | P4 |

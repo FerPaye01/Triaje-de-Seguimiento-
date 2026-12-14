@@ -13,7 +13,7 @@
 | Aspecto | Situación |
 |---|---|
 | Origen del `userId` | Un solo punto: `getContext()` → `ctx.demoUserId`. Ningún módulo lo toma del body, de cabeceras ni de la ruta. Lo comprueba, por ejemplo, `focus: el body no puede fijar eventId, occurredAt, eventType ni caseId del evento` (un `userId` en el body se ignora) |
-| Aislamiento de datos | Todas las claves están particionadas por usuario: `PK = USER#<userId>` para casos, eventos y estado de foco. Todas las funciones del store reciben `userId` |
+| Aislamiento de datos | Todas las claves están particionadas por usuario: `PK = USER#<userId>` para casos, eventos y estado de foco. Todas las operaciones del store actúan sobre un `userId` concreto (como argumento o como campo del item que escriben) |
 | Caso activo | `STATE#focus` es por usuario. Con usuarios reales cada persona tiene su propio caso activo; sus pestañas y dispositivos se comportan como hoy las pestañas |
 | Idempotencia | El `caseId` derivado de `Idempotency-Key` incluye el `userId` en el hash: dos usuarios con la misma clave no colisionan |
 | Eventos | Solo los genera el backend, con el `userId` del contexto: no hay forma de que un cliente escriba eventos de otro usuario |

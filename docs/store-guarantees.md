@@ -1,6 +1,6 @@
 # Garantías de persistencia: qué está demostrado y qué no
 
-> Estado al cierre de la etapa 2 de endurecimiento (rama `integration`). Este documento separa lo que
+> Estado al cierre de la etapa 4 de endurecimiento (rama `integration`; sin cambios de persistencia desde el cierre de la etapa 2). Este documento separa lo que
 > las pruebas **demuestran** de lo que solo está **diseñado** y todavía no se ejecutó contra DynamoDB.
 > Ninguna garantía de la columna "pendiente" debe presentarse como verificada.
 
@@ -11,7 +11,7 @@
 | **M — memoryStore** | Módulos reales + `src/store/memoryStore.js` (`tests/storeContract.memory.test.js`, `focusModule`, `casesIntegrity`, `triageConcurrency`, `e2eFlow`, `routesContract`, …) | La lógica de decisión de los módulos (cuándo hay evento, cuándo 200/404/409, idempotencia, validaciones) y que memoryStore cumple el contrato de la suite compartida | Concurrencia real: memoryStore no intercala solicitudes (no hay `await` entre lectura y escritura), así que las pruebas "concurrentes" con `Promise.all` se ejecutan en serie. Tampoco demuestra la semántica de las expresiones de DynamoDB |
 | **C — comandos con docClient simulado** | `dynamoStore` real con un `docClient` falso (`tests/dynamoStoreCommands.test.js`, `tests/dynamoStoreAtomic.test.js`) | Qué comandos se envían (condiciones, alias, `ConsistentRead`, orden de `TransactItems`) y cómo reacciona el código a cada respuesta de error **programada** (cancelaciones, `TransactionConflict`, reintentos, agotamiento) | Que DynamoDB evalúe esas condiciones como esperamos ni que devuelva esas respuestas en esas situaciones |
 | **S — SDK real contra servidor HTTP falso** | `@aws-sdk/client-dynamodb` real contra `127.0.0.1` (`tests/dynamoSdkIdempotency.test.js`) | El SDK envía `ClientRequestToken` en `TransactWriteItems` y lo **reutiliza** en su reintento automático; comandos distintos llevan tokens distintos | Que el servidor respete el token |
-| **I — integración HTTP/UI** | Router real vía `dev-server.js` + navegador Edge (recorrido de 54 comprobaciones y 25 de estados; scripts fuera del repo en esta etapa) | Que frontend, contrato HTTP, CORS local, router y módulos funcionan juntos; foco con dos pestañas reales | Nada sobre DynamoDB: el dev-server usa memoryStore |
+| **I — integración HTTP/UI** | Router real vía `dev-server.js` + navegador headless (`node e2e/run.mjs`: 54 comprobaciones de recorrido y 30 de estados) | Que frontend, contrato HTTP, CORS local, router y módulos funcionan juntos; foco con dos pestañas reales | Nada sobre DynamoDB: el dev-server usa memoryStore |
 | **L — DynamoDB Local** | `tests/storeContract.dynamodbLocal.test.js` (misma suite que M) con `DYNAMODB_LOCAL_ENDPOINT` | Semántica de condiciones y transacciones | **No ejecutado**: DynamoDB Local no está instalado (requiere Java o Docker; no se instala solo para esta prueba). La prueba se omite |
 | **R — DynamoDB real** | Cuenta AWS | Permisos IAM, concurrencia real, latencias, throttling | **No ejecutado** (sin operaciones AWS en esta etapa) |
 
@@ -29,7 +29,7 @@
 | `occurredAt` estrictamente creciente por usuario | M; C (`activeSince + 1 ms`) | — | Desfase real de reloj entre instancias Lambda (el algoritmo no depende de él, pero no se observó) |
 | Creación y foco simultáneos | C (la creación incrementa `version` con `ADD`) | `ADD #version :one` sobre un item inexistente crea `version = 1`; foco y creación se serializan por la condición | — |
 | Reintento automático del SDK tras commit con respuesta perdida no reaplica | Token presente y reutilizado (S) | Que DynamoDB devuelva éxito sin reaplicar para el mismo token | Comportamiento con timeouts reales de red |
-| Reintentos propios ante `TransactionConflict` (3) y luego 409 | C | Que DynamoDB devuelva `TransactionConflict` (y no otro código) en conflictos | — |
+| Hasta 3 intentos en total ante `TransactionConflict` y luego 409 | C | Que DynamoDB devuelva `TransactionConflict` (y no otro código) en conflictos | — |
 | Lecturas fuertemente consistentes en rutas críticas y consultas | C (`ConsistentRead: true`) | — | Que la analítica refleje de inmediato un PATCH recién confirmado |
 | `queryCases`/`queryEvents` no devuelven el estado de foco | M; prefijos `CASE#`/`EVENT#` (C) | `begins_with` sobre la tabla real | — |
 | Permisos IAM suficientes para cada operación | Prueba estática: cada operación de `dynamoStore` tiene su acción en el rol (`deployInfraConsistency`) | — | Ejecutar cada ruta con el rol real (en particular `ConditionCheckItem`, añadido en esta etapa; sin él el foco fallaría con AccessDenied) |

@@ -1,7 +1,7 @@
 ﻿# Data Contracts — Triaje y Analítica Operativa
 
 > Contratos de datos compartidos por los 4 módulos. Fuente de verdad: `.kiro/specs/triaje-analitica-operativa/design.md` y `requirements.md`.
-> Todos los campos en inglés. Timestamps en UTC ISO 8601 (`2026-12-13T20:15:30Z`). Zona de visualización: `America/Bogota` (UTC-5), solo para el gráfico horario.
+> Todos los campos en inglés. Timestamps en UTC ISO 8601 con la hora del servidor (`2026-12-13T20:15:30.000Z`). Zona horaria: la efectiva del usuario (por defecto `America/Bogota`), usada para delimitar la jornada (día local) y para el gráfico horario.
 > Identidad de demo: `userId = "demo-user-001"` (sin autenticación).
 
 ## Case (produce P1 · consume P4, P3)
@@ -20,7 +20,8 @@
 }
 ```
 
-- `status`: `open` | `resolved`.
+- `status`: `open` | `resolved` (se puede reabrir con `open`).
+- `note`: obligatoria, máx. 4000 caracteres. `caseId`: `case-<…>` (`[A-Za-z0-9_-]`, máx. 100); derivado de `Idempotency-Key` cuando se envía.
 - `priority`: `High` | `Medium` | `Low` | `null` (null antes del triaje).
 - `subtasks` y `triageResult` van EMBEBIDOS en el Case (sin ítems separados, sin joins).
 
@@ -31,7 +32,7 @@
 ```
 
 - Vive dentro de `Case.subtasks`.
-- Marcar `done: true` actualiza el Case (y su `updatedAt`) Y emite `subtask_completed`, ambas escrituras de forma ATÓMICA con `TransactWriteItems` (todo-o-nada). Una subtarea nunca queda completada sin su evento.
+- Marcar `done: true` actualiza el Case (y su `updatedAt`) Y emite `subtask_completed`, ambas escrituras de forma ATÓMICA con `TransactWriteItems` (todo-o-nada). Una subtarea nunca queda completada sin su evento. Una subtarea completada no se puede desmarcar.
 
 ## Activity_Event (ver `event-contract.md`)
 
@@ -39,7 +40,7 @@ Tres tipos, todos producidos por el BACKEND: `case_created` (al crear caso), `su
 
 ## FocusState (estado interno del backend, no expuesto como recurso)
 
-Item `PK=USER#<userId>`, `SK=STATE#focus`: `{ userId, activeCaseId, activeSince, version }`. Lo escriben `POST /cases` (el caso creado pasa a ser el activo) y `POST /cases/{caseId}/focus`. `POST /cases/{caseId}/focus` devuelve `{ activeCaseId, activeSince, switched }`.
+Item `PK=USER#<userId>`, `SK=STATE#focus`: `{ userId, activeCaseId, activeSince, version }`. `activeSince` es el instante del último `context_switch` (o de la primera creación si aún no hubo ninguno); crear un caso cambia `activeCaseId` pero no `activeSince`. Lo escriben `POST /cases` (el caso creado pasa a ser el activo) y `POST /cases/{caseId}/focus`. `POST /cases/{caseId}/focus` devuelve `{ activeCaseId, activeSince, switched }`.
 
 ## Triage_Result (produce P2 · consume P4, P1)
 
@@ -75,9 +76,11 @@ Item `PK=USER#<userId>`, `SK=STATE#focus`: `{ userId, activeCaseId, activeSince,
 - `bottlenecks` (aditivo, P3): `status` ∈ `insufficient_data` (sin eventos) · `pressure_observed` (estancados y cambios de contexto) · `inconclusive` (estancados sin cambios de contexto) · `no_pressure_observed` (eventos y cero estancados). Es un patrón observado, no causalidad.
 - `displayTimezone`: zona efectiva del usuario (default `America/Bogota`); `hourlyChart` y la ventana del día se calculan en esa zona.
 - `focusIndex`: bloques de 2+ `subtask_completed` consecutivos del mismo `caseId` sin `context_switch` intermedio. Nunca minutos inferidos.
+- `resolvedVsStalled.resolved`: todos los casos `resolved` del historial (no solo de hoy).
 - `resolvedVsStalled.stalled`: casos `open` con `updatedAt` anterior a `now - thresholdMinutes`. Cálculo bajo demanda.
+- `contextSwitches`, `focusIndex`, `hourlyChart` y `bottlenecks` usan solo los eventos de la jornada (día local del usuario).
 - `hourlyChart.hourLocal`: 0–23 en `displayTimezone`.
-- `focusIndex.insufficientData: true` con menos de 2 `subtask_completed`.
+- `focusIndex.insufficientData: true` cuando la jornada tiene menos de 2 eventos `subtask_completed` o `context_switch` en total.
 
 ## Numeric_Summary (produce P3 · consume P2)
 

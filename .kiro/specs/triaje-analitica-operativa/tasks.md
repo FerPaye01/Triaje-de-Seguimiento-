@@ -16,14 +16,16 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
 | 1.1–1.3, 1.5–1.7 (setup y recursos AWS) | Sin verificar desde el repo | Template en `scripts/deploy-infra.ps1`; ver `docs/aws-audit.md` |
 | 1.4 Router + store | Hecho | `src/router.js`, `src/store/*`, `tests/storeAndRouter.test.js` |
 | 3.x casesModule | Hecho | `tests/casesModule.test.js`, `robustness`, `dynamoStoreAtomic` |
-| 4.x eventsModule | Hecho | `tests/eventsModule.test.js`, `routesContract` |
+| 4.1–4.2 eventsModule | **Reemplazadas** (ADR-001): `POST /events` y `eventsModule` retirados | Historial de git; `routesContract` comprueba que la ruta responde 404 |
+| 4.3–4.4 focusModule (eventos generados por el backend) | Hecho | `tests/focusModule.test.js`, `storeContract.*`, `dynamoStoreCommands`, `e2eFlow` |
+| Endurecimiento etapas 1–4 (integridad, eventos, build, consolidación) | Hecho en local | `docs/store-guarantees.md`, ADR-001, `npm test`, `npm run test:build`, `node e2e/run.mjs` |
 | 5.x analyticsModule | Hecho (+ presión operativa) | `contextSwitches`, `focusIndex`, `analyticsDaily`, `bottlenecks` |
 | 7.x triageModule | Hecho (Converse en vez de `InvokeModel`) | `triageModule`, `bedrock`, `bedrockConverse`, `aiModules` |
 | 8.x recommendationModule | Hecho | `recommendationModule`, `recommendationModuleErrors` |
-| 9.1–9.2 Frontend | Hecho; 9.2 validado contra el backend **local** | E2E en la UI con `dev-server.js` (52/52 y 25/25 comprobaciones) |
+| 9.1–9.2 Frontend | Hecho; 9.2 validado contra el backend **local** | `node e2e/run.mjs` contra `dev-server.js` (54/54 recorrido y 30/30 estados) |
 | 9.3, 12.3 S3 + CloudFront | **No implementado** | No hay recursos ni script |
 | 10.x Integración | Validada **en local**; pendiente contra la API desplegada | idem 9.2 |
-| 12.2 Seguridad/costos | Parcial: repo sin secretos versionados | Budgets e IAM vivo: propietario AWS |
+| 12.2 Seguridad/costos | Parcial: repo sin secretos versionados; IAM del template cubre cada operación de DynamoDB (prueba estática) | Budgets e IAM vivo: propietario AWS |
 | 13, 14 Opcionales | No implementados | — |
 
 ## Ventana de tiempo real
@@ -43,11 +45,11 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
 **MVP OBLIGATORIO (todo lo demás depende de esto):**
 - Infra base: región única, tabla DynamoDB `triage_app` On-Demand, Lambda `api` + router + módulo `store`, HTTP API con CORS + throttling de stage (429), AWS Budgets 10/25 USD.
 - `casesModule` (POST/GET/GET{id}/PATCH; emite `case_created` al crear y `subtask_completed` al confirmar `done:true`).
-- `eventsModule` (POST /events `context_switch`; idempotencia por `eventId`, SK `EVENT#<eventId>`).
+- `focusModule` (`POST /cases/{caseId}/focus`; el backend registra `context_switch` solo si cambia el caso activo). Reemplazado (ADR-001): "`eventsModule` (POST /events `context_switch`; idempotencia por `eventId`, SK `EVENT#<eventId>`)".
 - `analyticsModule` (GET /analytics; 4 fórmulas Req 5/6/7/8; lógica pura testeable sin AWS).
 - `triageModule` (POST /triage con Bedrock + reutilización).
 - `recommendationModule` (POST /recommendations; exactamente 3; usa Numeric_Summary).
-- Frontend (tablero, nota, detalle/subtareas, analítica con 3 indicadores + gráfico horario, recomendaciones etiquetadas como IA; emite solo `context_switch`); publicado en S3/CloudFront.
+- Frontend (tablero, nota, detalle/subtareas, analítica con 3 indicadores + gráfico horario, recomendaciones etiquetadas como IA; informa el foco de cada caso abierto y no escribe eventos); publicado en S3/CloudFront. Reemplazado (ADR-001): "emite solo `context_switch`".
 - **Pruebas unitarias deterministas OBLIGATORIAS** (ejemplos de Req 5/6/7/8, idempotencia, reutilización triaje, validación salida Bedrock).
 
 **OPCIONAL (solo si sobra tiempo tras el E2E):**
@@ -74,7 +76,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
 
 - [ ] 1. FASE 0 — Setup compartido y desbloqueo (URGENTE: bloquea a todo el equipo)
   - [ ] 1.1 Setup de entorno de los 4 integrantes
-    - Todos: acceso a la MISMA cuenta/región AWS, clonar repo, instalar Kiro, Node LTS y AWS CLI; confirmar `aws sts get-caller-identity`.
+    - Todos: acceso a la MISMA cuenta/región AWS, clonar repo, instalar Kiro, Node 22.12+ (ver README) y AWS CLI; confirmar `aws sts get-caller-identity`.
     - **Entregable:** cada integrante ejecuta un comando AWS CLI con éxito y tiene el repo clonado.
     - **Aceptación:** los 4 confirman acceso a la consola y CLI en la misma región.
     - **Dependencias:** ninguna.
@@ -82,7 +84,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     - ⚠️ _Riesgo:_ credenciales/permisos y región distinta por persona es la causa #1 de retraso inicial; resolver antes de cualquier otra cosa.
 
   - [ ] 1.2 (P2) Verificar habilitación/acceso al modelo Bedrock en la región (PRIMERA comprobación técnica)
-    - Entrar a Bedrock → Model access en la región acordada; solicitar/confirmar acceso al modelo; invocar `InvokeModel` de prueba con un prompt mínimo desde CLI o un script Node.
+    - Entrar a Bedrock → Model access en la región acordada; solicitar/confirmar acceso al modelo; invocar el modelo con un prompt mínimo desde CLI o un script Node (la app usa la API Converse; el permiso IAM es `bedrock:InvokeModel`).
     - Fijar `BEDROCK_MODEL_ID` provisional (configurable, no hardcodear).
     - **Entregable:** una invocación de prueba a Bedrock devuelve texto; `BEDROCK_MODEL_ID` anotado en docs/.
     - **Aceptación:** _Req 16.2, 17.1_ — modelo accesible o, si no, limitación documentada y plan de degradación (502 AI_ERROR).
@@ -99,8 +101,8 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
 
   - [x] 1.4 (P1) Esqueleto de la Lambda `api` + router interno + módulo `store` compartido
     - Crear handler `api` que lee `method` + `rawPath` y despacha por tabla de rutas `(method, pathPattern) -> handler`; contrato de módulo `(event, store, ctx)` → `{ statusCode, body }` con envoltura `{data}`/`{error}`.
-    - Implementar `store` compartido: `putCase`, `getCase`, `queryCases`, `putEvent`, `queryEvents` (PK `USER#demo-user-001`, SK `CASE#<caseId>` / `EVENT#<eventId>`).
-    - `ctx` con `TABLE_NAME`, `BEDROCK_MODEL_ID`, `AWS_REGION`, `STALLED_THRESHOLD_MINUTES` (default 20), `DISPLAY_TIMEZONE` (`America/Bogota`).
+    - Implementar `store` compartido (PK `USER#demo-user-001`, SK `CASE#<caseId>` / `EVENT#<eventId>` / `STATE#focus`). Interfaz vigente: ver la tabla del `store` en design.md (operaciones atómicas de creación, subtarea, triaje y foco). Reemplazado: "`putCase`, `getCase`, `queryCases`, `putEvent`, `queryEvents`".
+    - `ctx` con `TABLE_NAME`, `BEDROCK_MODEL_ID`, `AWS_REGION`, `STALLED_THRESHOLD_MINUTES` (default 20), `DEFAULT_TIME_ZONE` (alias `DISPLAY_TIMEZONE`, default `America/Bogota`), `DEMO_USER_ID`.
     - Registrar stubs de las rutas del diseño para que cada persona enchufe su módulo.
     - **Entregable:** repo con estructura de módulos y `store` funcional contra la tabla.
     - **Aceptación:** _Req 11.1, 11.2, 16.3_ — envoltura consistente y nombres de campo únicos vía `store`.
@@ -116,7 +118,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     - ⚠️ _Riesgo:_ CORS mal configurado bloquea el frontend (error silencioso en el navegador); probar con el origen real de CloudFront/localhost.
 
   - [ ] 1.6 (P1) Configurar AWS Budgets e IAM de permiso mínimo
-    - Budgets con alertas en **USD 10 y USD 25** (alerta, no freno); rol de ejecución Lambda con solo `dynamodb:{PutItem,GetItem,Query,UpdateItem}` sobre el ARN de la tabla, `bedrock:InvokeModel` sobre el ARN del modelo, y logs.
+    - Budgets con alertas en **USD 10 y USD 25** (alerta, no freno); rol de ejecución Lambda con solo `dynamodb:{PutItem,GetItem,Query,UpdateItem,ConditionCheckItem}` sobre el ARN de la tabla, `bedrock:InvokeModel` sobre el perfil de inferencia y el modelo base, y logs. (`ConditionCheckItem` añadido en el cierre de la etapa 2: lo exige la transacción de foco; ya está en el template, falta verificarlo en AWS.)
     - **Entregable:** presupuesto creado con alertas; rol IAM restringido anexado a la Lambda.
     - **Aceptación:** _Req 17.2, 17.5_ — sin permisos administrativos; alertas configuradas.
     - **Dependencias:** 1.3, 1.4, 1.2.
@@ -134,7 +136,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
 
 - [x] 3. (P1) casesModule — casos + emisión interna de eventos (camino E2E crítico)
   - [x] 3.1 Implementar POST /cases y GET /cases
-    - `create`: validar `note` no vacía (incluye solo-espacios) → si inválida, 400 `VALIDATION_ERROR` field `note`; generar `caseId` único; persistir Case (`status:open`, `priority:null`, `subtasks:[]`, `createdAt`/`updatedAt` ISO 8601 UTC) con `putCase`; **emitir y persistir `case_created`** con `putEvent` (eventId idempotente, occurredAt UTC); responder 201 con el Case. `list`: `queryCases` → 200 con la lista.
+    - `create`: validar `note` no vacía (incluye solo-espacios) → si inválida, 400 `VALIDATION_ERROR` field `note`; generar `caseId` único (o derivado de `Idempotency-Key`); persistir Case (`status:open`, `priority:null`, `subtasks:[]`, `createdAt`/`updatedAt` ISO 8601 UTC), **`case_created`** y el caso activo en una transacción (`store.createCaseWithEventAtomic`); responder 201 con el Case. Reemplazado (etapa 1): "con `putCase`; emitir y persistir `case_created` con `putEvent`" (dos escrituras independientes). `list`: `queryCases` → 200 con la lista.
     - **Entregable:** `curl` crea un caso (201) y lo lista (200); el evento `case_created` queda en la tabla.
     - **Aceptación:** _Req 1.1–1.4, 2.5, 10.4_.
     - **Dependencias:** `store` (1.4).
@@ -149,10 +151,11 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
 
   - [x] 3.3 Implementar PATCH /cases/{caseId} (status / subtarea + emisión atómica de subtask_completed)
     - **Objetivo/alcance:** actualizar `status` y/o marcar subtarea; al marcar `done:true`, emitir `subtask_completed` de forma ATÓMICA con la actualización del Case.
-    - **Módulos/archivos:** `casesModule` (handler PATCH) + `store.completeSubtaskAtomic(caseId, subtaskId, event)`.
-    - Aceptar `{status:"resolved"}` y/o `{subtaskId, done}`; actualizar subtarea/estado y `updatedAt` (UTC). Cuando `done:true`, usar **`TransactWriteItems`** vía `store.completeSubtaskAtomic`: en UNA sola transacción (todo-o-nada) hace el Update del Case (subtarea done:true + updatedAt) y el Put del Event `subtask_completed` con `ConditionExpression attribute_not_exists(SK)` y `eventId` determinista (derivado de `caseId`+`subtaskId`). Si la transacción falla, NINGUNA escritura se aplica (una subtarea nunca queda completada sin su evento). `ConditionalCheckFailed` por evento ya existente → éxito idempotente (200) sin duplicar. Body inválido → 400; caso inexistente → 404.
+    - **Módulos/archivos:** `casesModule` (handler PATCH) + `store.completeSubtaskAtomic(userId, caseId, subtaskId, event, updatedAt, extraFields)`.
+    - Aceptar `{status:"resolved"|"open"}`, `{subtaskId, done:true}` o ambos; actualizar subtarea/estado y `updatedAt` (UTC). Cuando `done:true`, usar **`TransactWriteItems`** vía `store.completeSubtaskAtomic`: en UNA sola transacción (todo-o-nada) hace el Update del Case (subtarea done:true + updatedAt + `status` si viene, condicionado a que la subtarea siga pendiente) y el Put del Event `subtask_completed` con `ConditionExpression attribute_not_exists(SK)` y `eventId` determinista (`evt-<caseId>-<subtaskId>`). Si la transacción falla, NINGUNA escritura se aplica. Tras una cancelación se relee el caso: subtarea ya completada → éxito idempotente (200) sin duplicar; evento ocupado con la subtarea pendiente o escritura concurrente → 409. `done:false`, status desconocido o body inválido → 400; caso o subtarea inexistente → 404.
     - **Entregable:** `curl` marca subtarea `done` y aparece UN `subtask_completed`; reintento no duplica; una transacción forzada a fallar no deja ni subtarea done ni evento (todo-o-nada); cambiar a `resolved` persiste.
-    - **Aceptación:** _Req 3.2, 3.3, 3.4, 4.3; design (TransactWriteItems atómico; backend emite subtask_completed; frontend solo context_switch)_.
+    - **Aceptación:** _Req 3.2, 3.3, 3.4, 3.5, 4.3; design (TransactWriteItems atómico; backend genera subtask_completed)_.
+    - Reemplazado (etapa 1): "`ConditionalCheckFailed` por evento ya existente → éxito idempotente (200) sin duplicar" y "Aceptar `{status:"resolved"}` y/o `{subtaskId, done}`". Motivo: un evento existente no prueba que la subtarea esté completada, y `status` se perdía al venir junto con la subtarea.
     - **Dependencias:** 3.2, `store.completeSubtaskAtomic` (1.4), idempotencia alineada con 4.1.
     - **Estimación:** 4.5 h (la transacción añade algo de complejidad sobre un UpdateItem simple).
     - ⚠️ _Riesgo:_ TransactWriteItems exige ambos ítems en la misma tabla (lo están) y manejar el ConditionalCheckFailed como idempotente, no como error.
@@ -164,23 +167,35 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     - **Dependencias:** 3.3.
     - **Estimación:** 3 h.
 
-- [x] 4. (P3) eventsModule — ingesta e idempotencia (camino E2E crítico, alimenta analítica)
-  - [x] 4.1 Implementar POST /events (context_switch desde frontend) con idempotencia por eventId
+- [x] 4. Eventos de actividad (camino E2E crítico, alimenta analítica)
+  > Las subtareas 4.1 y 4.2 se implementaron y después se **reemplazaron** por 4.3 y 4.4 (ADR-001): `eventsModule`, `POST /events` y sus pruebas se retiraron del código. Se conservan abajo como registro.
+  - [x] 4.1 (REEMPLAZADA por 4.3) Implementar POST /events (context_switch desde frontend) con idempotencia por eventId
     - Validar campos obligatorios por tipo (`eventId`, `eventType`, `userId`, `occurredAt`, `caseId` donde aplique); si falta → 400 con `field`. Persistir con `PutItem` + `ConditionExpression: attribute_not_exists(SK)` sobre SK `EVENT#<eventId>`; `ConditionalCheckFailedException` → **éxito idempotente** `{accepted:true, duplicate:true}` (200), sin segundo registro. Conservar `occurredAt` exacto; persistir `sessionId` si viene.
     - **Entregable:** `curl` ingiere un `context_switch` (200); reenviar el mismo `eventId` deja un solo registro y responde 200; evento inválido → 400 con `field`.
     - **Aceptación:** _Req 4.1–4.5, 10.1–10.3, 10.5; design idempotencia SK EVENT#<eventId>_.
     - **Dependencias:** `store` (1.4).
     - **Estimación:** 4 h.
 
-  - [x]* 4.2 Pruebas unitarias deterministas de eventsModule
+  - [x]* 4.2 (REEMPLAZADA por 4.4) Pruebas unitarias deterministas de eventsModule
     - Reenviar el mismo `eventId` N veces → un solo registro, todas éxito; `context_switch` sin `caseId` → 400 field `caseId`; falta `occurredAt` → 400.
     - **Aceptación:** _Req 4.3, 4.4, 10.1_.
     - **Dependencias:** 4.1.
     - **Estimación:** 2 h.
 
+  - [x] 4.3 (ADR-001) Implementar POST /cases/{caseId}/focus y retirar POST /events
+    - `focusModule` + `store.focusCaseAtomic`: si el caso es distinto del activo, una transacción con ConditionCheck del caso, Put del estado de foco condicionado a la `version` leída y Put del `context_switch` (`eventId` y `occurredAt` del servidor, `occurredAt` creciente por usuario); si ya es el activo, `switched: false` sin escribir. `POST /cases` fija el caso creado como activo sin `context_switch`. Retirar la ruta, `eventsModule`, `emitContextSwitch` y `mockApi.ingestEvent`; el frontend serializa sus focos por pestaña (`focusQueue`). Plantilla: `FocusRoute` en lugar de `EventsRoute` y `dynamodb:ConditionCheckItem` en el rol.
+    - **Entregable:** abrir un caso distinto registra un `context_switch`; re-abrirlo, recargar o abrirlo en otra pestaña no; `POST /events` responde 404.
+    - **Aceptación:** _Req 1.5, 4.1–4.5, 10.1–10.5, 15.2_.
+    - **Dependencias:** 3.1, `store` (1.4).
+
+  - [x]* 4.4 Pruebas del foco
+    - Primer foco, re-foco, alternancia A→B→A, dos pestañas sobre el mismo caso, focos concurrentes a casos distintos, reloj atrasado, creación como caso activo, campos de evento ignorados en el body, validaciones (400/404/413), 409/500, efecto en la analítica; mismos escenarios en la suite de contrato de stores; comandos y cancelaciones de DynamoDB con cliente simulado; recorrido en navegador con segunda pestaña. Con `memoryStore` las solicitudes "concurrentes" se ejecutan en serie (ver `docs/store-guarantees.md`).
+    - **Aceptación:** _Req 4.2, 4.3, 4.5_.
+    - **Dependencias:** 4.3.
+
 - [x] 5. (P3) analyticsModule — indicadores (PUEDE EMPEZAR EN PARALELO con datos simulados, Req 13.4)
   - [x] 5.1 Lógica pura de las 4 fórmulas sobre listas simuladas (sin AWS)
-    - Ordenar eventos por `occurredAt` asc (desempate `eventId`). Implementar: Req5 ventanas deslizantes 20 min con >3 `caseId` distintos en `context_switch` (excluir `case_created`); Req6 bloques de `subtask_completed` consecutivos mismo `caseId` sin `context_switch` intermedio (focusBlocks + subtasksInBlocks); Req7 resolved vs stalled con `now` inyectado y umbral configurable (exponer `thresholdMinutes`); Req8 convertir UTC→`America/Bogota` y agrupar por `hourLocal` (0–23) con conteo. Marcar `insufficientData` cuando no basten los eventos.
+    - Ordenar eventos por `occurredAt` asc (desempate `eventId`). Implementar: Req5 ventanas deslizantes 20 min con >3 `caseId` distintos en `context_switch` (excluir `case_created`); Req6 bloques de `subtask_completed` consecutivos mismo `caseId` sin `context_switch` intermedio (focusBlocks + subtasksInBlocks); Req7 resolved vs stalled con `now` inyectado y umbral configurable (exponer `thresholdMinutes`); Req8 convertir UTC a la zona del usuario (por defecto `America/Bogota`) y agrupar por `hourLocal` (0–23) con conteo; los Req 5, 6 y 8 operan sobre la Jornada (día local). Marcar `insufficientData` cuando no basten los eventos.
     - **Entregable:** funciones puras que pasan los ejemplos de los requisitos con datos mock.
     - **Aceptación:** _Req 5.1–5.4, 6.1–6.4, 7.1–7.4, 8.1–8.3, 12.4_.
     - **Dependencias:** contratos de evento/caso (1.7); NO depende de P1 ni de la API.
@@ -205,7 +220,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
 
 - [x] 7. (P2) triageModule — triaje con Bedrock y reutilización
   - [x] 7.1 Implementar POST /cases/{caseId}/triage (implementado con la API Converse de Bedrock y Nova 2 Lite)
-    - Si el Case ya tiene `triageResult` → devolverlo SIN invocar Bedrock (200). Si no, invocar Bedrock (`InvokeModel`, `BEDROCK_MODEL_ID`) con prompt que exige JSON estricto `priority`(enum High/Medium/Low), `subtasks`, `customerUpdateDraft`; validar salida; persistir embebido en el Case y sincronizar `priority`. Salida inválida → log + 502 `AI_ERROR` sin persistir.
+    - Si el Case ya tiene `triageResult` → devolverlo SIN invocar Bedrock (200). Si no, invocar Bedrock (API Converse; el plan original decía `InvokeModel`; `BEDROCK_MODEL_ID`) con prompt; persistir solo si el caso aún no tiene triaje (`store.saveTriageResult`), con que exige JSON estricto `priority`(enum High/Medium/Low), `subtasks`, `customerUpdateDraft`; validar salida; persistir embebido en el Case y sincronizar `priority`. Salida inválida → log + 502 `AI_ERROR` sin persistir.
     - **Entregable:** primer triaje invoca Bedrock y persiste; segundo triaje del mismo caso NO invoca Bedrock; salida malformada → 502.
     - **Aceptación:** _Req 2.1–2.4, 17.1, 17.7_.
     - **Dependencias:** Bedrock habilitado (1.2), `casesModule`/`store` (3.1).
@@ -241,11 +256,12 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     - **Dependencias:** contratos (1.7); NO depende de la API real.
     - **Estimación:** 6 h.
 
-  - [x] 9.2 Conectar el frontend a la API real (incluye emisión de context_switch) — validado contra el backend local; falta la API desplegada
-    - Reemplazar mocks por llamadas HTTPS: POST/GET/GET{id}/PATCH de casos, POST /triage, GET /analytics, POST /recommendations. Al cambiar de caso activo, emitir **solo `context_switch`** a POST /events con `eventId` idempotente y `occurredAt` UTC. NO emitir `case_created` ni `subtask_completed` (los emite el backend).
+  - [x] 9.2 Conectar el frontend a la API real (incluye el foco de casos) — validado contra el backend local; falta la API desplegada
+    - Reemplazar mocks por llamadas HTTPS: POST/GET/GET{id}/PATCH de casos, POST /triage, POST /cases/{id}/focus, GET /analytics, POST /recommendations. Al abrir un caso, informar el foco; el backend decide si hay `context_switch`. El cliente no escribe eventos. La creación envía `Idempotency-Key`. El build de producción exige API real (`npm run build`); la demo con datos simulados es `npm run build:demo`.
+    - Reemplazado (ADR-001): "Al cambiar de caso activo, emitir **solo `context_switch`** a POST /events con `eventId` idempotente y `occurredAt` UTC."
     - **Entregable:** recorrido completo funcionando contra la API desplegada desde el navegador.
-    - **Aceptación:** _Req 10.3, 19.3; design (frontend solo emite context_switch)_.
-    - **Dependencias:** **API base (1.5)**, casesModule (3.x), eventsModule (4.1), analytics (5.3), triage (7.1), recommendations (8.1) — dependencia cruzada con todos los endpoints.
+    - **Aceptación:** _Req 10.3, 16.5, 19.3_.
+    - **Dependencias:** **API base (1.5)**, casesModule (3.x), focusModule (4.3), analytics (5.3), triage (7.1), recommendations (8.1) — dependencia cruzada con todos los endpoints.
     - **Estimación:** 5 h.
     - ⚠️ _Riesgo:_ CORS y formas de respuesta; validar contra el origen real.
 
@@ -266,10 +282,10 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     - **Estimación:** 3 h.
 
   - [ ] 10.2 Integrar eventos ↔ analítica + recomendaciones ↔ Numeric_Summary
-    - Verificar: `context_switch` del frontend llega a eventsModule; /analytics refleja los indicadores sobre eventos reales; /recommendations consume el Numeric_Summary real y devuelve 3 ítems etiquetados como IA en la UI.
+    - Verificar: abrir casos desde el frontend genera `context_switch` en el backend (`focusModule`); /analytics refleja los indicadores sobre eventos reales; /recommendations consume el Numeric_Summary real y devuelve 3 ítems etiquetados como IA en la UI.
     - **Entregable:** recorrido analítica + recomendaciones E2E con datos sembrados.
     - **Aceptación:** _Req 5–9, 12; punto de integración 2_.
-    - **Dependencias:** 9.2, 5.3, 8.1, 4.1.
+    - **Dependencias:** 9.2, 5.3, 8.1, 4.3.
     - **Estimación:** 3 h.
 
 - [ ] 11. Checkpoint E2E (antes del punto de corte)
@@ -333,9 +349,9 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
   - [ ]* 14.1 Property 1 — Reutilización de triaje no reinvoca Bedrock
     - **Property 1: Reutilización de triaje no reinvoca Bedrock**
     - **Validates: Requirements 2.3**
-  - [ ]* 14.2 Property 2 — Ingesta de eventos idempotente por eventId
-    - **Property 2: Ingesta de eventos es idempotente por `eventId`**
-    - **Validates: Requirements 4.3**
+  - [ ]* 14.2 Property 2 — La generación de eventos no duplica
+    - **Property 2: La generación de eventos no duplica** (reemplaza "Ingesta de eventos es idempotente por `eventId`", ADR-001)
+    - **Validates: Requirements 4.2, 4.3**
   - [ ]* 14.3 Property 3 — Dispersión = conteo de ventanas con >3 casos distintos
     - **Property 3: Dispersión es el conteo de ventanas con más de 3 casos distintos**
     - **Validates: Requirements 5.1, 5.3**
@@ -361,7 +377,7 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
 
 - Las tareas marcadas con `*` son sub-tareas de prueba/opcionales y pueden omitirse para acelerar el MVP; las **unitarias deterministas (3.4, 4.2, 5.2, 7.2, 8.2) son obligatorias en espíritu** según el diseño — marcadas con `*` solo por ser sub-tareas de test. El bloque 14 (PBT) es genuinamente opcional.
 - Cada tarea referencia requisitos específicos para trazabilidad y declara su entregable verificable, criterios de aceptación y dependencias reales.
-- **Dependencias cruzadas explícitas:** P4 integración real (9.2) depende de la API base (1.5) y de todos los endpoints; P2 recommendations (8.1) depende del Numeric_Summary de P3 (5.3); P2 triage (7.1) depende de Bedrock habilitado (1.2); analítica (5.3) depende de casos/eventos persistidos (3.x, 4.1).
+- **Dependencias cruzadas explícitas:** P4 integración real (9.2) depende de la API base (1.5) y de todos los endpoints; P2 recommendations (8.1) depende del Numeric_Summary de P3 (5.3); P2 triage (7.1) depende de Bedrock habilitado (1.2); analítica (5.3) depende de casos/eventos persistidos (3.x, 4.3).
 - **Paralelismo desde el inicio:** P3 analytics (5.1) con mocks, P4 maquetación (9.1) con mocks, P2 verificación Bedrock (1.2) — independientes de la API.
 - Las estimaciones incluyen aprendizaje de AWS, configuración, depuración e integración; no solo escribir código.
 - No se agregan servicios AWS ni tareas fuera de requirements/design.
@@ -376,9 +392,9 @@ Entregar una demo funcional de extremo a extremo (crear caso → triaje IA → d
     { "id": 2, "tasks": ["1.4", "5.1", "9.1"] },
     { "id": 3, "tasks": ["1.5", "1.6", "5.2"] },
     { "id": 4, "tasks": ["1.7", "3.1", "4.1"] },
-    { "id": 5, "tasks": ["3.2", "4.2", "5.3"] },
+    { "id": 5, "tasks": ["3.2", "4.2", "4.3", "5.3"] },
     { "id": 6, "tasks": ["3.3", "7.1"] },
-    { "id": 7, "tasks": ["3.4", "7.2", "8.1"] },
+    { "id": 7, "tasks": ["3.4", "4.4", "7.2", "8.1"] },
     { "id": 8, "tasks": ["8.2", "9.2"] },
     { "id": 9, "tasks": ["9.3", "10.1"] },
     { "id": 10, "tasks": ["10.2"] },

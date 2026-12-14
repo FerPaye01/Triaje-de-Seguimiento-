@@ -22,8 +22,9 @@ Campos de todo evento: `eventId`, `eventType`, `userId`, `caseId`, `occurredAt`,
 - `context_switch` se registra **solo cuando cambia el caso activo**. Re-abrir el caso activo (reintento, recarga, segunda pestaña) no genera evento.
 - Crear un caso lo deja como caso activo **sin** `context_switch` (`case_created` ya registra ese momento y no cuenta como cambio de contexto, Req 5.2). Volver después al caso anterior sí es un cambio.
 - El caso activo es **por usuario, no por pestaña**: si dos pestañas alternan entre A y B, cada alternancia es un cambio real y se registra.
-- `occurredAt` = hora del servidor, pero nunca anterior ni igual al cambio previo del usuario (`activeSince + 1 ms` si el reloj va atrasado). Así el orden por `occurredAt` coincide con el orden de confirmación aunque dos instancias Lambda tengan relojes desfasados, y el caso activo coincide siempre con el `context_switch` más reciente.
-- Concurrencia: lectura consistente del estado + transacción con `ConditionCheck` del caso, `Put` del estado condicionado a la `version` leída y `Put` del evento con `attribute_not_exists(SK)`. Si otra solicitud cambió el estado entretanto, se relee y se decide de nuevo (máx. 3 intentos; después `409`).
+- `occurredAt` = hora del servidor, pero nunca anterior ni igual al `context_switch` previo del usuario (`activeSince + 1 ms` si el reloj va atrasado). Así el orden por `occurredAt` de los `context_switch` coincide con el orden de confirmación aunque dos instancias Lambda tengan relojes desfasados. Una creación de caso cambia el caso activo pero no `activeSince`, de modo que una instancia con el reloj atrasado no puede retroceder esa base.
+- El caso activo coincide con el `context_switch` más reciente, salvo después de crear un caso: entonces el activo es el caso creado (registrado por `case_created`).
+- Concurrencia: lectura consistente del estado + transacción con `ConditionCheck` del caso, `Put` del estado condicionado a la `version` leída y `Put` del evento con `attribute_not_exists(SK)`. Si otra solicitud cambió el estado entretanto, se relee y se decide de nuevo (hasta 3 intentos en total; después `409`).
 - El frontend serializa sus focos por pestaña (`frontend/src/services/focusQueue.ts`) para que dos clics rápidos lleguen en el orden en que se hicieron.
 
 ## Reglas
@@ -49,6 +50,7 @@ Campos de todo evento: `eventId`, `eventType`, `userId`, `caseId`, `occurredAt`,
 
 - **Dispersión (contextSwitches):** solo `context_switch`. Más de 3 `caseId` distintos en ventana deslizante de 20 min.
 - **Índice de Enfoque:** `subtask_completed` consecutivos del mismo `caseId`, sin `context_switch` intermedio. Orden: `occurredAt` asc, desempate `eventId`.
-- **Gráfico horario:** todos los eventos, agrupados por hora local `America/Bogota`.
+- **Gráfico horario:** todos los eventos de la jornada, agrupados por hora local en la zona efectiva del usuario (por defecto `America/Bogota`).
+- Las tres reglas usan solo los eventos de la jornada (día local del usuario).
 
 Efecto de generar `context_switch` en el backend sobre estas reglas: los re-enfoques del mismo caso ya no producen eventos. Para la dispersión no cambia el conjunto de casos distintos de ninguna ventana, solo elimina ventanas que empezaban en un re-enfoque. Para el índice de enfoque, un re-enfoque del mismo caso ya no corta un bloque. En ambos casos el resultado se acerca más a la definición ("cambio de caso activo").

@@ -62,8 +62,13 @@ Región por defecto en los scripts: **us-east-2**. `config.js` usa `AWS_REGION`/
 
 - **Comprobado (permiso mínimo correcto):** el rol concede exactamente:
   - `logs:*` (CreateLogGroup/Stream, PutLogEvents) sobre `*`
-  - `dynamodb:{PutItem,GetItem,Query,UpdateItem}` restringido al ARN de `triage_app`
-    (`TransactWriteItems` no es una acción IAM: las transacciones se autorizan con PutItem/UpdateItem)
+  - `dynamodb:{PutItem,GetItem,Query,UpdateItem,ConditionCheckItem}` restringido al ARN de `triage_app`
+    (`TransactWriteItems` se autoriza con la acción de cada operación que contiene: PutItem, UpdateItem y,
+    para el `ConditionCheck` del foco, ConditionCheckItem)
+  - **Corrección (cierre de la etapa 2):** esta auditoría daba el rol por correcto, pero faltaba
+    `ConditionCheckItem`; `POST /cases/{caseId}/focus` habría fallado con AccessDenied. Se añadió al template
+    y `tests/deployInfraConsistency.test.js` comprueba ahora que cada operación de `dynamoStore` tenga su acción.
+    Sigue sin verificarse contra el rol desplegado.
   - `bedrock:InvokeModel` **restringido a Nova 2 Lite**: ARN del perfil de inferencia `${BedrockModelId}` más
     `foundation-model/amazon.nova-2-lite-v1:0` en cualquier región (lo exige el perfil `us.`). `BedrockModelId`
     tiene lista cerrada (`AllowedValues` en CloudFormation y `ValidateSet` en el script), y
@@ -134,18 +139,18 @@ Ordenadas por impacto/costo. **Ninguna aplicada; requieren decisión y acción d
 
 | Qué | Cómo se demostró |
 |---|---|
-| Backend completo (casos, triaje, eventos, analítica, presión operativa, recomendaciones) | 172 pruebas `node:test` pasan (`npm test`), con `memoryStore` y Bedrock simulado |
+| Backend completo (casos, triaje, foco y eventos, analítica, presión operativa, recomendaciones) | `npm test`: 253 pruebas, 252 pasan, 1 omitida (DynamoDB Local), con `memoryStore`, cliente DynamoDB simulado y Bedrock simulado. Qué demuestra cada nivel: `docs/store-guarantees.md` |
 | Contrato Converse de `bedrock.js` (modelId, inferenceConfig, `stopReason`, JSON inválido, errores del cliente) | `tests/bedrockConverse.test.js` y afines, con cliente simulado |
 | Coherencia modelo ↔ IAM ↔ parámetros del template | `tests/deployInfraConsistency.test.js` (lectura estática del script) |
-| Frontend | 20 pruebas, `tsc --noEmit` limpio, `vite build` exitoso (JS 456 kB / 139 kB gzip) |
-| Integración frontend ↔ backend desde la UI real | Recorrido automatizado en Edge contra `vite` (modo `real`) + `dev-server.js`: 52/52 comprobaciones (crear caso, validación, triaje, prioridad/subtareas/borrador, completar subtareas, `context_switch`, indicadores, presión operativa, recomendaciones, resolver y ver actualizaciones, recarga) |
-| Estados de carga, error y vacío | 25/25 comprobaciones con fallos de red y respuestas 400/404/502 simuladas en el navegador |
+| Frontend | 67 pruebas (unitarias, matriz de configuración, render de estados), `tsc --noEmit` limpio; `npm run test:build`: 10/10 combinaciones de build reales (producción exige API real https; demo explícita) |
+| Integración frontend ↔ backend desde la UI real | `node e2e/run.mjs` (Edge headless contra `vite` en modo `real` + `dev-server.js`): 54/54 comprobaciones (crear caso, validación, triaje, prioridad/subtareas/borrador, completar subtareas, foco y `context_switch` con dos pestañas, indicadores, presión operativa, recomendaciones, resolver y ver actualizaciones, recarga) |
+| Estados de carga, error y vacío | 30/30 comprobaciones con fallos de red, respuestas 400/404/502 simuladas y recomendaciones largas |
 | Repositorio | Sin secretos ni `.env` versionados (historial incluido); `node_modules`/`dist` ignorados; lockfiles consistentes (`npm ci` limpio) |
 
 ### B. Implementado pero NO validado contra servicios reales
 
 - **Lambda + API Gateway:** el handler y el router se prueban con eventos simulados; no se ha invocado la Lambda desplegada ni se han verificado los CORS/throttling reales.
-- **DynamoDB:** `dynamoStore` (incluidas las transacciones `TransactWriteItems`) se prueba con un cliente simulado; nunca contra la tabla real.
+- **DynamoDB:** `dynamoStore` (incluidas las transacciones `TransactWriteItems` de creación, subtarea y foco) se prueba con un cliente simulado y, para el token de idempotencia, con el SDK real contra un servidor local falso; nunca contra DynamoDB Local ni la tabla real. Pendientes concretos en `docs/store-guarantees.md`.
 - **Bedrock / Nova 2 Lite:** la forma de la petición y de la respuesta Converse está simulada. No se ha comprobado la calidad del JSON que devuelve el modelo real, ni si `maxTokens: 1000` alcanza.
 - **Scripts de despliegue:** solo lectura estática; nunca ejecutados en esta revisión.
 
@@ -155,7 +160,7 @@ Ordenadas por impacto/costo. **Ninguna aplicada; requieren decisión y acción d
 2. Autorizar y ejecutar `deploy-infra.ps1` (crea DynamoDB, IAM, Lambda, HTTP API y bucket S3 de código).
 3. Crear un **AWS Budget** con alerta (el template no lo crea).
 4. Decidir y crear el **hosting del frontend** (S3 privado + CloudFront con OAC, según el diseño): **no existe** en el template ni en ningún script.
-5. Con la URL de la API ya creada, construir el frontend con `VITE_API_MODE=real` y `VITE_API_BASE_URL=<url>` (si no, se publica en modo demo).
+5. Con la URL de la API ya creada, construir el frontend con `VITE_API_MODE=real` y `VITE_API_BASE_URL=<url https>` (`npm run build` se detiene si faltan o son inválidas).
 6. Restringir `AllowOrigins` de CORS al dominio de CloudFront cuando exista.
 7. Confirmar que el rol IAM y el throttling desplegados coinciden con el template.
 
@@ -174,5 +179,17 @@ Ordenadas por impacto/costo. **Ninguna aplicada; requieren decisión y acción d
 | C3 | Logs sin retención | Baja | Retención de 7 días en el log group |
 | R-TS | TypeScript del frontend sin `strict` | Baja | Activarlo fuera de esta entrega |
 | R-DEV | El script `dev` del frontend escucha en `0.0.0.0` (expone el servidor de desarrollo en la red local) | Baja | Usar `--host 127.0.0.1` salvo necesidad |
+| R-AUTH | Sin autenticación: identidad demo compartida; cualquiera con la URL lee y modifica todos los casos y genera cambios de contexto | Alta (bloqueante para publicación pública) | Autorizador JWT y `userId` del token (ver `docs/identity.md`) |
+| R-DDB | Condiciones, transacciones e intercalado real sin verificar contra DynamoDB (Local ni real) | Media | Ejecutar la suite de contrato con DynamoDB Local y el recorrido en una cuenta de prueba (ver `docs/store-guarantees.md`) |
+| R-LOGS | Permisos de logs sobre `Resource: '*'` | Baja | Acotar al ARN del log group de la Lambda |
+| R-PATH | Los scripts PowerShell añaden al `PATH` una ruta de AWS CLI de un equipo concreto (`C:\Users\Jagt\...`) | Baja | Parametrizar o quitar; requiere la AWS CLI en el `PATH` |
 
 No se estiman costos en dólares: no se verificaron tarifas vigentes de Nova 2 Lite ni volúmenes esperados.
+
+### E. Nivel de preparación al cierre de la integración (etapa 4)
+
+| Objetivo | Estado | Falta |
+|---|---|---|
+| **Demostración local** (`dev-server.js` + frontend, o `npm run build:demo`) | Lista. Recorrido completo verificado en navegador con memoryStore y Bedrock simulado | Nada bloqueante. Las respuestas de IA son simuladas (`[SIMULADO-DEV]`) |
+| **Despliegue controlado en AWS** (cuenta de prueba, URL no compartida) | Código y template preparados; nada ejecutado contra AWS | Autorización del propietario; habilitar Nova 2 Lite; Budget con alerta; desplegar; recorrer todas las rutas con el rol real (en particular el foco y `ConditionCheckItem`); validar condiciones y transacciones (idealmente antes con DynamoDB Local); corregir R-LAMBDA-PKG y R-PS; construir el frontend con `npm run build` y la URL https; revisar CORS y throttling desplegados |
+| **Publicación pública** | No apta | Todo lo anterior, más: autenticación y autorización por usuario (R-AUTH); hosting S3 + CloudFront (R-FE); CORS restringido al dominio; límites de costo para Bedrock (C1/C2); retención de logs (C3) |

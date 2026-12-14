@@ -9,10 +9,10 @@ Aplicación serverless para el Hackathon Código Facilito AWS (diciembre 2026): 
 
 | Área | Estado |
 |---|---|
-| Backend: casos, triaje, eventos, analítica, recomendaciones | Implementado; 172 pruebas unitarias/contrato pasan (`npm test`), Bedrock simulado |
-| Frontend | Implementado; 20 pruebas pasan, `tsc --noEmit` limpio, `vite build` exitoso |
-| Recorrido E2E en la UI contra el backend local | Validado (crear caso → triaje → subtareas → cambio de contexto → analítica → presión operativa → recomendaciones → resolver) |
-| Contra AWS real (Lambda, API Gateway, DynamoDB, Bedrock) | **No validado** desde este repositorio |
+| Backend: casos, triaje, foco y eventos, analítica, recomendaciones | Implementado; `npm test`: 253 pruebas, 252 pasan y 1 se omite (suite de contrato contra DynamoDB Local, que requiere `DYNAMODB_LOCAL_ENDPOINT`). Bedrock simulado |
+| Frontend | Implementado; `npm test`: 67 pruebas pasan; `tsc --noEmit` limpio; `npm run test:build`: 10/10 combinaciones de build |
+| Recorrido E2E en la UI contra el backend local | `node e2e/run.mjs`: 54/54 (crear caso → triaje → subtareas → cambio de contexto con dos pestañas → analítica → presión operativa → recomendaciones → resolver → recarga) y 30/30 estados de error, carga y vacío |
+| Contra DynamoDB Local o AWS real (Lambda, API Gateway, DynamoDB, Bedrock) | **No validado** desde este repositorio. Las pruebas con `memoryStore` y con un cliente DynamoDB simulado no garantizan el comportamiento en AWS: ver [`docs/store-guarantees.md`](docs/store-guarantees.md) |
 | Publicación del frontend (S3 + CloudFront) | **No implementada**: no hay recursos ni script para ello |
 
 El detalle de lo pendiente para producción está en [`docs/aws-audit.md`](docs/aws-audit.md) (sección "Preparación para despliegue").
@@ -21,12 +21,14 @@ El detalle de lo pendiente para producción está en [`docs/aws-audit.md`](docs/
 
 ## Desarrollo local (sin AWS)
 
-Requisitos: Node.js 22+ (probado con Node 26).
+Requisitos: Node.js **22.12 o superior** (archivo `.nvmrc`; `engines` del `package.json` raíz: `>=22.12.0`; el de `frontend/` declara el rango de Vite, `^20.19.0 || >=22.12.0`). Motivos: la Lambda usa `nodejs22.x`, Vite 8 exige `^20.19 || >=22.12` y `npm test` del backend pasa un patrón a `node --test`, que solo lo expande Node 21+ (en Windows el shell no lo expande). Probado con Node 26.
+
+Las variables de entorno se leen de `process.env`: **ningún componente carga `.env` automáticamente** en el backend. Para `dev-server.js` o las pruebas, exportarlas en la terminal. Los `.env.example` documentan los nombres. En el frontend, Vite sí lee `frontend/.env*` (salvo `.env.example`).
 
 ```powershell
 # Backend: dependencias y pruebas
 npm ci
-npm test
+npm test                      # DYNAMODB_LOCAL_ENDPOINT=http://127.0.0.1:8000 activa la suite contra DynamoDB Local
 
 # Backend local: router real + memoryStore + Bedrock SIMULADO, solo en 127.0.0.1
 node dev-server.js            # http://127.0.0.1:4000 (puerto con DEV_PORT)
@@ -58,6 +60,13 @@ npm run build:demo
 
 > Vite incrusta `VITE_API_MODE` y `VITE_API_BASE_URL` en el bundle **en tiempo de build**. La configuración se valida al arrancar `vite` y al construir (`src/config/apiConfig.ts`): `npm run build` nunca produce un bundle con datos simulados, y en ningún modo una configuración incompleta cae al mock en silencio. La barra superior muestra "API real" o "Demo".
 
+Recorrido E2E en navegador (opcional; necesita `playwright-core` y Edge o Chrome, que no son dependencias del proyecto): ver [`e2e/README.md`](e2e/README.md).
+
+```powershell
+$env:PLAYWRIGHT_CORE_PATH = "<carpeta-herramientas>/node_modules/playwright-core"
+node e2e/run.mjs     # levanta su propio backend (4100) y frontend (3100), los cierra al terminar
+```
+
 ## Estructura del código
 
 ```
@@ -67,10 +76,14 @@ src/
 ├── bedrock.js              # Cliente Bedrock (Converse), prompts y validación de salida
 ├── router.js               # Router interno por método + ruta
 ├── http.js                 # Envoltura {data}/{error}, parseo de body
+├── validation.js           # Límites y formatos de entrada
+├── errors.js               # ConflictError (=> 409)
+├── clock.js                # Reloj único por solicitud
 ├── user/resolveUserTimeZone.js
 ├── store/
-│   ├── dynamoStore.js      # DynamoDB (transacciones atómicas para eventos internos)
-│   └── memoryStore.js      # Store en memoria (pruebas y dev-server)
+│   ├── dynamoStore.js      # DynamoDB (transacciones atómicas: caso, subtarea, triaje, foco)
+│   ├── memoryStore.js      # Store en memoria (pruebas y dev-server), misma suite de contrato
+│   └── focusState.js       # Regla común del caso activo
 └── modules/
     ├── casesModule.js      # Casos; emite case_created y subtask_completed (P1)
     ├── triageModule.js     # Triaje con Bedrock y reutilización (P2)
@@ -78,7 +91,9 @@ src/
     ├── analyticsModule.js  # Indicadores y presión operativa (P3)
     └── recommendationModule.js # 3 recomendaciones con IA (P2)
 dev-server.js               # Servidor HTTP local de desarrollo (sin AWS)
+e2e/                        # Recorrido en navegador contra el backend local (opcional)
 frontend/                   # SPA React + Vite (P4)
+docs/                       # Contratos, auditoría AWS, garantías, identidad, decisiones (ADR)
 scripts/                    # Despliegue y limpieza de infraestructura (PowerShell + AWS CLI)
 tests/                      # Pruebas node:test del backend
 ```
@@ -138,7 +153,7 @@ npm ci; npm run build      # resultado en frontend/dist
 
 ## Variables de entorno
 
-Backend (`.env.example` en la raíz; la Lambda las recibe del template):
+Backend (nombres en `.env.example` de la raíz; la Lambda las recibe del template; en local se leen solo del entorno de la terminal):
 
 | Variable | Uso | Default |
 |---|---|---|
@@ -150,25 +165,26 @@ Backend (`.env.example` en la raíz; la Lambda las recibe del template):
 | `DEMO_USER_ID` | Usuario fijo (sin autenticación) | `demo-user-001` |
 | `DEV_PORT` | Solo `dev-server.js` | `4000` |
 
-Frontend (`frontend/.env.example`, leídas en build):
+Frontend (`frontend/.env.example`; Vite las lee del entorno o de `frontend/.env*` al arrancar y al construir):
 
 | Variable | Uso | Default |
 |---|---|---|
-| `VITE_API_MODE` | `mock` o `real`. `npm run build` exige `real`; `npm run build:demo` no lo admite | `mock` solo en `npm run dev` |
+| `VITE_API_MODE` | `mock` o `real`. `npm run build` exige `real`; `npm run build:demo` rechaza `real` (admite `mock` o sin definir) | `mock` solo en `npm run dev` |
 | `VITE_API_BASE_URL` | URL absoluta de la API; https obligatorio en producción (http solo localhost en desarrollo); requerida con `real` | vacío |
 | `VITE_STALLED_THRESHOLD_MINUTES` | Umbral mostrado en modo mock | `20` |
 
 ## Propiedades de corrección implementadas
 
-1. **Reutilización de triaje**: no se invoca Bedrock para casos ya triados.
-2. **Idempotencia de eventos**: por `eventId` con `ConditionExpression`.
-3. **Atomicidad**: `case_created` y `subtask_completed` se escriben en la misma transacción que el caso.
+1. **Reutilización de triaje**: no se invoca Bedrock para casos ya triados; dos triajes concurrentes conservan el primero.
+2. **Eventos generados solo por el backend** ([ADR-001](docs/decisions/ADR-001-eventos-generados-por-backend.md)): `context_switch` solo cuando cambia el caso activo; sin duplicados por reintentos o pestañas; `occurredAt` del servidor.
+3. **Atomicidad**: `case_created`, `subtask_completed` y `context_switch` se escriben en la misma transacción que el cambio que los origina. **Idempotencia**: `Idempotency-Key` en la creación, PATCH repetible, foco repetible.
 4. **Validación de salida IA**: prioridad en enum, subtareas no vacías, exactamente 3 recomendaciones; respuestas vacías, truncadas (`stopReason`) o no parseables => 502 `AI_ERROR`.
 5. **Analítica**: fórmulas puras y deterministas (dispersión E7, enfoque, resueltos/estancados, gráfico horario por zona del usuario, presión operativa).
 
 ## Limitaciones conocidas
 
-- Sin autenticación: usuario fijo `demo-user-001`; la API es pública (CORS `*`), protegida solo por throttling.
+- Sin autenticación: usuario fijo `demo-user-001` compartido por todos; la API es pública (CORS `*`), protegida solo por throttling. No apta para publicación pública ([`docs/identity.md`](docs/identity.md)).
+- Garantías de DynamoDB (condiciones, transacciones, concurrencia real) sin verificar contra DynamoDB Local ni AWS ([`docs/store-guarantees.md`](docs/store-guarantees.md)).
 - Casos estancados calculados bajo demanda (sin EventBridge/SES).
 - `strict` de TypeScript no está activado en el frontend.
 
