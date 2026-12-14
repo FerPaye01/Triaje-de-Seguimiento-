@@ -12,7 +12,7 @@
 | Recurso | Declarado | Verificación del propietario |
 |---|---|---|
 | DynamoDB `triage_app` | On-Demand (PAY_PER_REQUEST), PK+SK, TTL off | ¿Desplegada con ese nombre/modo? |
-| Lambda `triage-api` | nodejs20.x, 512 MB, timeout 30s | ¿Config real coincide? |
+| Lambda `triage-api` | nodejs22.x, 512 MB, timeout 30s | ¿Config real coincide? |
 | API Gateway HTTP API `triaje-api` | 9 rutas + stage `$default` autodeploy | ¿Existe y con qué URL? |
 | Rol IAM `LambdaExecutionRole` | permiso mínimo (ver §7) | ¿El rol vivo coincide con el template? |
 | Bucket S3 `<account>-lambda-code-<region>` | guarda el zip de la Lambda | ¿Existe? ¿Público o privado? |
@@ -48,20 +48,26 @@ Región por defecto en los scripts: **us-east-2**. `config.js` usa `AWS_REGION`/
 
 ## 6. Bedrock — región y costos
 
-- **Comprobado:** modelo `anthropic.claude-3-5-sonnet-20241022-v2:0` (Claude 3.5 Sonnet).
-  `bedrock.js` arma el cuerpo con formato Anthropic y parsea `content[0].text` → el modelo NO es
-  tan intercambiable como sugiere la variable (otro proveedor rompería el parseo).
-- **Costo:** Claude 3.5 Sonnet **cobra por tokens de entrada/salida** (no hay free tier amplio).
+- **Declarado en el código (comprobado en el repositorio):** `us.amazon.nova-2-lite-v1:0` (Amazon Nova 2 Lite,
+  perfil de inferencia `us.`) como default de `deploy-infra.ps1` y `.env.example`. Antes era Claude 3.5 Sonnet.
+  `bedrock.js` usa la API Converse (formato común entre proveedores) y toma el primer bloque `text`.
+  Aun así el modelo NO es intercambiable: el IAM y el template solo admiten Nova 2 Lite (lista cerrada, ver §7).
+- **Costo:** Bedrock **cobra por tokens de entrada/salida**. No se verificaron tarifas vigentes de Nova 2 Lite: las confirma el propietario.
   Es el ÚNICO servicio con costo relevante por uso.
-- **Requiere verificación:** que el modelo esté habilitado en la región (Model access); si no,
+- **Requiere verificación del propietario de AWS (NO confirmado desde el código):** que `us.amazon.nova-2-lite-v1:0`
+  esté disponible y habilitado en la cuenta y en `us-east-2` (y en las regiones destino del perfil `us.`); si no,
   triaje/recomendaciones degradan a 502 AI_ERROR (comprobado en código).
 
 ## 7. IAM — alcance del rol
 
 - **Comprobado (permiso mínimo correcto):** el rol concede exactamente:
   - `logs:*` (CreateLogGroup/Stream, PutLogEvents) sobre `*`
-  - `dynamodb:{PutItem,GetItem,Query,UpdateItem,TransactWriteItems}` restringido al ARN de `triage_app`
-  - `bedrock:InvokeModel` **restringido al ARN del modelo configurado**
+  - `dynamodb:{PutItem,GetItem,Query,UpdateItem}` restringido al ARN de `triage_app`
+    (`TransactWriteItems` no es una acción IAM: las transacciones se autorizan con PutItem/UpdateItem)
+  - `bedrock:InvokeModel` **restringido a Nova 2 Lite**: ARN del perfil de inferencia `${BedrockModelId}` más
+    `foundation-model/amazon.nova-2-lite-v1:0` en cualquier región (lo exige el perfil `us.`). `BedrockModelId`
+    tiene lista cerrada (`AllowedValues` en CloudFormation y `ValidateSet` en el script), y
+    `tests/deployInfraConsistency.test.js` verifica que ambas listas y el IAM coincidan.
   - Sin permisos administrativos. Bien diseñado.
 - **Requiere verificación:** que el rol desplegado no haya sido ampliado manualmente.
 
@@ -106,7 +112,7 @@ Ordenadas por impacto/costo. **Ninguna aplicada; requieren decisión y acción d
 
 ## Verificaciones a confirmar antes de exponer la demo
 
-- [ ] (P2) Modelo Bedrock habilitado en la región elegida.
+- [ ] (P2 / propietario AWS) `us.amazon.nova-2-lite-v1:0` disponible y habilitado en la cuenta y región elegida (no verificado desde el código).
 - [ ] (P1) Throttling de la stage activo (rate 5 / burst 10 o el acordado).
 - [ ] (P1) Rol IAM sin permisos ampliados respecto al template.
 - [ ] (P1) AWS Budget con alerta creado.

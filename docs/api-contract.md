@@ -2,7 +2,7 @@
 
 > API Gateway HTTP API → una sola Lambda `api` (monolito ligero, router interno).
 > Envoltura: éxito `{ "data": ... }` · error `{ "error": { "code", "message", "field"? } }`.
-> Códigos: 201 creación · 200 éxito · 400 validación · 404 no encontrado · 429 throttling · 502 error de IA.
+> Códigos: 201 creación · 200 éxito · 400 validación · 404 no encontrado · 429 throttling · 500 error interno · 502 error de IA.
 
 ## Rutas
 
@@ -55,8 +55,9 @@ Sin body. Usa Numeric_Summary (solo números).
 |---|---|---|
 | `VALIDATION_ERROR` | 400 | Entrada inválida |
 | `NOT_FOUND` | 404 | `caseId` inexistente |
+| `INTERNAL_ERROR` | 500 | Fallo no previsto del backend (p. ej. respuesta interna de analytics inválida en `/recommendations`); mensaje genérico, sin llamar a Bedrock |
 | `TOO_MANY_REQUESTS` | 429 | Throttling de la API pública (rate/burst de la stage de API Gateway); protege presupuesto y evita invocaciones innecesarias a Bedrock |
-| `AI_ERROR` | 502 | Salida de Bedrock no parseable / enum inválido / recomendaciones ≠ 3 |
+| `AI_ERROR` | 502 | Salida de Bedrock vacía, truncada o filtrada (`stopReason` distinto de `end_turn`/`stop_sequence`) o no parseable / enum inválido / recomendaciones ≠ 3 |
 
 ## Notas de integración
 - CORS habilitado en el HTTP API para el origen de CloudFront.

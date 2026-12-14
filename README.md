@@ -50,7 +50,12 @@ aws configure
 
 ### 2. Habilitar modelo Bedrock
 En AWS Console > Bedrock > Model access, habilitar:
-- `anthropic.claude-3-5-sonnet-20241022-v2:0` (o ajustar en scripts)
+- `us.amazon.nova-2-lite-v1:0` (Amazon Nova 2 Lite, perfil de inferencia `us.`)
+
+**Qué está declarado y qué falta confirmar:**
+- **Declarado en el código:** el modelo por defecto es `us.amazon.nova-2-lite-v1:0` (`scripts/deploy-infra.ps1`, `.env.example`, `src/bedrock.js` vía API Converse).
+- **Por confirmar por el propietario de la cuenta AWS:** que ese modelo esté disponible y habilitado en la cuenta y en la región `us-east-2` (y en las regiones destino del perfil `us.`). Esto **no se ha verificado desde el repositorio**; si no está habilitado, triaje y recomendaciones responden `502 AI_ERROR`.
+- **Solo se soporta Nova 2 Lite.** `deploy-infra.ps1` acepta únicamente `us.amazon.nova-2-lite-v1:0` o `amazon.nova-2-lite-v1:0` (lista cerrada en el script y en el template), porque el IAM solo permite `bedrock:InvokeModel` sobre ese modelo. Usar otro modelo implica ampliar el IAM del template y revisar `src/bedrock.js`.
 
 ### 3. Desplegar infraestructura completa
 ```powershell
@@ -74,7 +79,7 @@ Copiar `.env.example` a `.env` para desarrollo local:
 ```bash
 AWS_REGION=us-east-2
 TABLE_NAME=triage_app
-BEDROCK_MODEL_ID=anthropic.claude-3-5-sonnet-20241022-v2:0
+BEDROCK_MODEL_ID=us.amazon.nova-2-lite-v1:0
 STALLED_THRESHOLD_MINUTES=20
 DISPLAY_TIMEZONE=America/Bogota
 DEMO_USER_ID=demo-user-001
