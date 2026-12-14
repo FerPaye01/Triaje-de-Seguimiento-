@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getLampPalette } from './config/config';
-import { apiClient, generateIdempotencyKey, generateIdempotentEventId } from './services/api';
+import { apiClient, generateIdempotencyKey } from './services/api';
+import { createFocusQueue } from './services/focusQueue';
 import type {
   ActiveView,
   AnalyticsIndicators,
@@ -9,7 +10,6 @@ import type {
   LampFilter,
   RecommendationsResponse,
 } from './types/triaje';
-import { nowUtcIso } from './utils/time';
 import { PhotographicStage } from './components/PhotographicStage';
 import { TopBar } from './components/TopBar';
 import { NewCaseModal } from './components/NewCaseModal';
@@ -54,12 +54,9 @@ export default function App() {
   // caso ya creado en lugar de duplicarlo. Se descarta al crear con éxito o al cambiar la nota.
   const pendingCreateRef = useRef<{ note: string; key: string } | null>(null);
 
-  // Conserva eventId y occurredAt si se reintenta la emisión de un mismo cambio de caso
-  const pendingContextSwitchRef = useRef<{
-    caseId: string;
-    eventId: string;
-    occurredAt: string;
-  } | null>(null);
+  // Focos de esta pestaña en orden de clic (ver focusQueue.ts). El backend decide si cada foco es
+  // un cambio real de caso activo y registra context_switch; el cliente no escribe eventos.
+  const focusQueueRef = useRef(createFocusQueue((caseId) => apiClient.focusCase(caseId)));
 
   const activeLamp = getLampPalette(lampFilter);
 
@@ -155,7 +152,6 @@ export default function App() {
   }, [loadCases, loadAnalytics]);
 
   const handleSelectCase = async (caseId: string) => {
-    const isSwitchingCase = caseId !== selectedCaseId;
     setSelectedCaseId(caseId);
     setDetailError('');
     setIsLoadingDetail(true);
@@ -168,29 +164,15 @@ export default function App() {
       setSelectedCaseDetail(detail);
       cacheCaseDetail(detail);
 
-      if (isSwitchingCase) {
-        const existingPending =
-          pendingContextSwitchRef.current?.caseId === caseId
-            ? pendingContextSwitchRef.current
-            : {
-                caseId,
-                eventId: generateIdempotentEventId(),
-                occurredAt: nowUtcIso(),
-              };
-        pendingContextSwitchRef.current = existingPending;
-
-        try {
-          await apiClient.emitContextSwitch(caseId, {
-            eventId: existingPending.eventId,
-            occurredAt: existingPending.occurredAt,
-          });
-          pendingContextSwitchRef.current = null;
-          if (activeView === 'analytics') {
-            loadAnalytics();
-          }
-        } catch {
-          // Mantiene pendingContextSwitchRef para reintento idempotente
+      // Se informa el foco en cada apertura (también al re-abrir el mismo caso): es inocuo si el
+      // caso ya es el activo, y así un foco fallido se recupera al volver a abrir el caso.
+      try {
+        const focus = await focusQueueRef.current.focus(caseId);
+        if (focus.switched && activeView === 'analytics') {
+          loadAnalytics();
         }
+      } catch {
+        // El detalle ya se muestra; perder un foco solo afecta a la analítica de cambios de contexto.
       }
     } catch (err) {
       setSelectedCaseDetail(null);

@@ -10,6 +10,7 @@ import type {
   CasePriority,
   CaseStatus,
   CaseSummary,
+  FocusResult,
   NumericSummary,
   RecommendationsResponse,
   TriageResult,
@@ -23,6 +24,17 @@ import { createInitialMockSeed } from './mockData';
 
 function clone<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj)) as T;
+}
+
+// Caso activo inicial: el del context_switch mas reciente del seed.
+function focusFromSeed(
+  seedEvents: ActivityEvent[]
+): { activeCaseId: string; activeSince: string } | null {
+  const last = seedEvents
+    .filter((ev) => ev.eventType === 'context_switch')
+    .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt))
+    .pop();
+  return last ? { activeCaseId: last.caseId, activeSince: last.occurredAt } : null;
 }
 
 const PRIORITY_SPANISH_LABEL: Record<CasePriority, string> = {
@@ -115,10 +127,17 @@ export function createMockApiStore(options: { nowFn?: () => number } = {}) {
   let caseCounter = 100;
   // Idempotency-Key -> caseId, igual que el backend (repetir la creacion devuelve el mismo caso).
   let idempotencyIndex = new Map<string, string>();
+  // Caso activo del usuario (equivale al item STATE#focus del backend).
+  let focus: { activeCaseId: string; activeSince: string } | null = focusFromSeed(events);
+  let switchCounter = 0;
 
   return {
     getEventsLog(): ActivityEvent[] {
       return clone(events);
+    },
+
+    getFocusState(): { activeCaseId: string; activeSince: string } | null {
+      return focus ? { ...focus } : null;
     },
 
     reset(): void {
@@ -127,6 +146,8 @@ export function createMockApiStore(options: { nowFn?: () => number } = {}) {
       events = clone(fresh.events);
       caseCounter = 100;
       idempotencyIndex = new Map();
+      focus = focusFromSeed(events);
+      switchCounter = 0;
     },
 
     async createCase(payload: { note?: string; idempotencyKey?: string }): Promise<ApiEnvelope<CaseItem>> {
@@ -185,6 +206,8 @@ export function createMockApiStore(options: { nowFn?: () => number } = {}) {
         caseId,
         occurredAt: nowIso,
       });
+      // Igual que el backend: el caso creado pasa a ser el activo, sin context_switch.
+      focus = { activeCaseId: caseId, activeSince: nowIso };
 
       return { status: 201, body: { data: clone(newCase) } };
     },
@@ -359,61 +382,38 @@ export function createMockApiStore(options: { nowFn?: () => number } = {}) {
       return { status: 200, body: { data: clone(found) } };
     },
 
-    async ingestEvent(payload: ActivityEvent): Promise<
-      ApiEnvelope<{ accepted: boolean; duplicate: boolean }>
-    > {
-      if (!payload?.caseId) {
+    // Igual que POST /cases/{caseId}/focus del backend: context_switch solo si cambia el caso
+    // activo, con hora del "servidor" (nowFn) estrictamente creciente.
+    async focusCase(
+      caseId: string,
+      options: { sessionId?: string } = {}
+    ): Promise<ApiEnvelope<FocusResult>> {
+      if (focus && focus.activeCaseId === caseId) {
+        return { status: 200, body: { data: { ...focus, switched: false } } };
+      }
+      if (!cases.some((c) => c.caseId === caseId)) {
         return {
-          status: 400,
-          body: {
-            error: {
-              code: 'VALIDATION_ERROR',
-              message: 'caseId is required for context_switch',
-              field: 'caseId',
-            },
-          },
+          status: 404,
+          body: { error: { code: 'NOT_FOUND', message: 'Caso no encontrado.' } },
         };
       }
-
-      if (payload.eventType !== 'context_switch') {
-        return {
-          status: 400,
-          body: {
-            error: {
-              code: 'VALIDATION_ERROR',
-              message: 'Solo se permite emitir context_switch desde el frontend.',
-              field: 'eventType',
-            },
-          },
-        };
-      }
-
-      if (!payload.eventId || !payload.userId || !payload.occurredAt) {
-        return {
-          status: 400,
-          body: {
-            error: {
-              code: 'VALIDATION_ERROR',
-              message: 'Evento incompleto.',
-            },
-          },
-        };
-      }
-
-      const duplicate = events.some((ev) => ev.eventId === payload.eventId);
-      if (!duplicate) {
-        events.push(clone(payload));
-      }
-
-      return {
-        status: 200,
-        body: {
-          data: {
-            accepted: true,
-            duplicate,
-          },
-        },
-      };
+      const prevMs = focus ? Date.parse(focus.activeSince) : NaN;
+      const nowMs = nowFn();
+      // Con milisegundos (como el backend) para que el +1 ms conserve el orden.
+      const occurredAt = new Date(
+        Number.isFinite(prevMs) && prevMs >= nowMs ? prevMs + 1 : nowMs
+      ).toISOString();
+      switchCounter += 1;
+      events.push({
+        eventId: `evt-switch-mock-${switchCounter}`,
+        eventType: 'context_switch',
+        userId: DEMO_USER_ID,
+        caseId,
+        sessionId: options.sessionId,
+        occurredAt,
+      });
+      focus = { activeCaseId: caseId, activeSince: occurredAt };
+      return { status: 200, body: { data: { ...focus, switched: true } } };
     },
 
     async getAnalytics(): Promise<ApiEnvelope<AnalyticsIndicators>> {

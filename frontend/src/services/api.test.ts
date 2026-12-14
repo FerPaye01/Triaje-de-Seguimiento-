@@ -87,22 +87,65 @@ test('Demo client: triaje reutiliza resultado persistido y PATCH exige resolved 
   assert.equal(resolved.status, 'resolved');
 });
 
-test('Demo client: emitContextSwitch conserva sessionId y reutiliza eventId idempotente en reintentos', async () => {
-  const mockStore = createMockApiStore();
+test('Demo client: focusCase registra context_switch solo ante un cambio real de caso activo', async () => {
+  let now = Date.parse('2026-12-14T15:00:00.000Z');
+  const mockStore = createMockApiStore({ nowFn: () => now });
   const client = createDemoClient({ mockStore, sessionId: 'sess-test-1' });
+  const switches = () => mockStore.getEventsLog().filter((ev) => ev.eventType === 'context_switch');
+  const before = switches().length;
 
-  const first = await client.emitContextSwitch('case-0a12');
-  assert.equal(first.event.eventType, 'context_switch');
-  assert.equal(first.event.sessionId, 'sess-test-1');
-  assert.equal(first.result.accepted, true);
-  assert.equal(first.result.duplicate, false);
+  // El seed deja activo case-0a12 (su último context_switch): re-enfocarlo no es un cambio.
+  assert.equal(mockStore.getFocusState()?.activeCaseId, 'case-0a12');
+  assert.equal((await client.focusCase('case-0a12')).switched, false);
+  assert.equal(switches().length, before);
 
-  const retry = await client.emitContextSwitch('case-0a12', {
-    eventId: first.event.eventId,
-    occurredAt: first.event.occurredAt,
-  });
-  assert.equal(retry.event.eventId, first.event.eventId);
-  assert.equal(retry.result.duplicate, true);
+  now += 60_000;
+  const moved = await client.focusCase('case-0b55');
+  assert.equal(moved.switched, true);
+  assert.equal(moved.activeCaseId, 'case-0b55');
+  const all = switches();
+  const last = all[all.length - 1];
+  assert.equal(last?.caseId, 'case-0b55');
+  assert.equal(last?.sessionId, 'sess-test-1');
+  assert.equal(last?.occurredAt, new Date(now).toISOString());
+
+  // Reintento / segunda pestaña sobre el mismo caso: sin duplicado.
+  assert.equal((await client.focusCase('case-0b55')).switched, false);
+  assert.equal(switches().length, before + 1);
+
+  await assert.rejects(
+    () => client.focusCase('case-no-existe'),
+    (err) => err instanceof ApiError && err.status === 404
+  );
+});
+
+test('Demo client: crear un caso lo deja activo sin context_switch; volver al anterior sí cuenta', async () => {
+  const mockStore = createMockApiStore();
+  const client = createDemoClient({ mockStore });
+  await client.focusCase('case-0b55');
+  const created = await client.createCase('Caso nuevo de prueba');
+  assert.equal(mockStore.getFocusState()?.activeCaseId, created.caseId);
+  assert.equal((await client.focusCase(created.caseId)).switched, false);
+  assert.equal((await client.focusCase('case-0b55')).switched, true);
+});
+
+test('HTTP client: focusCase usa POST /cases/{id}/focus y no envía datos del evento', async () => {
+  let capturedUrl = '';
+  let captured: RequestInit | undefined;
+  const fakeFetch: typeof fetch = async (input, init) => {
+    capturedUrl = String(input);
+    captured = init;
+    return new Response(
+      JSON.stringify({ data: { activeCaseId: 'case 1', activeSince: '2026-12-14T15:00:00.000Z', switched: true } }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  };
+  const httpClient = createHttpClient({ baseUrl: 'https://api.example.com', sessionId: 'sess-abc', fetchFn: fakeFetch });
+  const res = await httpClient.focusCase('case 1');
+  assert.equal(res.switched, true);
+  assert.equal(capturedUrl, 'https://api.example.com/cases/case%201/focus');
+  assert.equal(captured?.method, 'POST');
+  assert.deepEqual(JSON.parse(String(captured?.body)), { sessionId: 'sess-abc' });
 });
 
 test('Demo client: misma Idempotency-Key devuelve el mismo caso; otra nota con la misma clave => 409', async () => {

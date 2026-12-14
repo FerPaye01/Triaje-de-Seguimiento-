@@ -52,8 +52,14 @@ export interface ActivityEvent {
   occurredAt: string;
 }
 
-export interface ContextSwitchEvent extends ActivityEvent {
-  eventType: 'context_switch';
+/**
+ * Respuesta de POST /cases/{caseId}/focus. El backend registra context_switch solo cuando el caso
+ * enfocado es distinto del caso activo (`switched: true`); el cliente nunca escribe eventos.
+ */
+export interface FocusResult {
+  activeCaseId: string;
+  activeSince: string;
+  switched: boolean;
 }
 
 export type ApiMode = 'mock' | 'real';

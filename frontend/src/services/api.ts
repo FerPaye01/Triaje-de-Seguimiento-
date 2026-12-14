@@ -1,15 +1,14 @@
-import { API_BASE_URL, API_MODE, DEMO_USER_ID } from '../config/config';
+import { API_BASE_URL, API_MODE } from '../config/config';
 import { type ApiEnvelope, createMockApiStore, defaultMockStore } from '../mocks/mockApi';
 import type {
   AnalyticsIndicators,
   ApiMode,
   CaseItem,
   CaseSummary,
-  ContextSwitchEvent,
+  FocusResult,
   RecommendationsResponse,
   TriageResult,
 } from '../types/triaje';
-import { nowUtcIso } from '../utils/time';
 
 export class ApiError extends Error {
   status: number;
@@ -50,20 +49,14 @@ export interface ApiClient {
     payload: { status: 'resolved' } | { subtaskId: string; done: true }
   ): Promise<CaseItem>;
   triageCase(caseId: string): Promise<TriageResult>;
-  emitContextSwitch(
-    caseId: string,
-    retryPayload?: { eventId?: string; occurredAt?: string } | string | null
-  ): Promise<{ result: { accepted: boolean; duplicate: boolean }; event: ContextSwitchEvent }>;
+  /**
+   * Informa que el usuario abrio un caso (POST /cases/{caseId}/focus). El backend decide si es un
+   * cambio real de caso activo y, solo entonces, registra context_switch con su propia hora.
+   * Repetir la llamada sobre el caso activo es inocuo (`switched: false`).
+   */
+  focusCase(caseId: string): Promise<FocusResult>;
   getAnalytics(): Promise<AnalyticsIndicators>;
   generateRecommendations(): Promise<RecommendationsResponse>;
-}
-
-export function generateIdempotentEventId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `evt-${crypto.randomUUID()}`;
-  }
-  const rand = Math.random().toString(16).slice(2, 10);
-  return `evt-${Date.now().toString(16)}-${rand}`;
 }
 
 /** Clave para la cabecera Idempotency-Key (8-128 caracteres [A-Za-z0-9_.:-]). */
@@ -144,37 +137,13 @@ function validateRecommendationsPayload(payload: RecommendationsResponse): Recom
   return payload;
 }
 
-function resolveEventTiming(
-  retryPayload: { eventId?: string; occurredAt?: string } | string | null | undefined,
-  nowFn: () => number
-): { eventId: string; occurredAt: string } {
-  if (typeof retryPayload === 'string' && retryPayload.trim()) {
-    return {
-      eventId: retryPayload,
-      occurredAt: nowUtcIso(nowFn()),
-    };
-  }
-  if (retryPayload && typeof retryPayload === 'object') {
-    return {
-      eventId: retryPayload.eventId || generateIdempotentEventId(),
-      occurredAt: retryPayload.occurredAt || nowUtcIso(nowFn()),
-    };
-  }
-  return {
-    eventId: generateIdempotentEventId(),
-    occurredAt: nowUtcIso(nowFn()),
-  };
-}
-
 export function createDemoClient(
   options: {
     mockStore?: ReturnType<typeof createMockApiStore>;
-    nowFn?: () => number;
     sessionId?: string;
   } = {}
 ): ApiClient {
   const mockStore = options.mockStore || defaultMockStore;
-  const nowFn = options.nowFn || (() => Date.now());
   const sessionId = options.sessionId || createSessionId();
 
   return {
@@ -212,24 +181,9 @@ export function createDemoClient(
       return unwrapEnvelope(res.status, res.body);
     },
 
-    async emitContextSwitch(
-      caseId: string,
-      retryPayload: { eventId?: string; occurredAt?: string } | string | null = null
-    ): Promise<{ result: { accepted: boolean; duplicate: boolean }; event: ContextSwitchEvent }> {
-      const { eventId, occurredAt } = resolveEventTiming(retryPayload, nowFn);
-      const eventPayload: ContextSwitchEvent = {
-        eventId,
-        eventType: 'context_switch',
-        userId: DEMO_USER_ID,
-        caseId,
-        sessionId,
-        occurredAt,
-      };
-      const res = await mockStore.ingestEvent(eventPayload);
-      return {
-        result: unwrapEnvelope(res.status, res.body),
-        event: eventPayload,
-      };
+    async focusCase(caseId: string): Promise<FocusResult> {
+      const res = await mockStore.focusCase(caseId, { sessionId });
+      return unwrapEnvelope(res.status, res.body);
     },
 
     async getAnalytics(): Promise<AnalyticsIndicators> {
@@ -246,15 +200,11 @@ export function createDemoClient(
 
 export function createHttpClient(options: {
   baseUrl: string;
-  userId?: string;
   sessionId?: string;
-  nowFn?: () => number;
   fetchFn?: typeof fetch;
 }): ApiClient {
   const baseUrl = options.baseUrl.replace(/\/+$/, '');
-  const userId = options.userId || DEMO_USER_ID;
   const sessionId = options.sessionId || createSessionId();
-  const nowFn = options.nowFn || (() => Date.now());
   const fetchFn = options.fetchFn || fetch;
 
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -328,24 +278,11 @@ export function createHttpClient(options: {
       });
     },
 
-    async emitContextSwitch(
-      caseId: string,
-      retryPayload: { eventId?: string; occurredAt?: string } | string | null = null
-    ): Promise<{ result: { accepted: boolean; duplicate: boolean }; event: ContextSwitchEvent }> {
-      const { eventId, occurredAt } = resolveEventTiming(retryPayload, nowFn);
-      const eventPayload: ContextSwitchEvent = {
-        eventId,
-        eventType: 'context_switch',
-        userId,
-        caseId,
-        sessionId,
-        occurredAt,
-      };
-      const result = await request<{ accepted: boolean; duplicate: boolean }>('/events', {
+    async focusCase(caseId: string): Promise<FocusResult> {
+      return request<FocusResult>(`/cases/${encodeURIComponent(caseId)}/focus`, {
         method: 'POST',
-        body: JSON.stringify(eventPayload),
+        body: JSON.stringify({ sessionId }),
       });
-      return { result, event: eventPayload };
     },
 
     async getAnalytics(): Promise<AnalyticsIndicators> {
@@ -365,7 +302,6 @@ export function createApiClient(options: {
   mode?: ApiMode;
   baseUrl?: string;
   mockStore?: ReturnType<typeof createMockApiStore>;
-  nowFn?: () => number;
   sessionId?: string;
   fetchFn?: typeof fetch;
 } = {}): ApiClient {
@@ -375,13 +311,11 @@ export function createApiClient(options: {
     return createHttpClient({
       baseUrl,
       sessionId: options.sessionId,
-      nowFn: options.nowFn,
       fetchFn: options.fetchFn,
     });
   }
   return createDemoClient({
     mockStore: options.mockStore,
-    nowFn: options.nowFn,
     sessionId: options.sessionId,
   });
 }
