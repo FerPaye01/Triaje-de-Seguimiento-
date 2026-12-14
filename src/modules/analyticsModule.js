@@ -37,11 +37,16 @@ async function compute(event, store, ctx) {
     const events = await store.queryEvents(userId);
 
     // Ordenar eventos por occurredAt ascendente, desempate por eventId
-    const sortedEvents = [...events].sort((a, b) => {
-      const timeDiff = new Date(a.occurredAt) - new Date(b.occurredAt);
-      if (timeDiff !== 0) return timeDiff;
-      return (a.eventId || '').localeCompare(b.eventId || '');
-    });
+    // Defensivo: descartar eventos con occurredAt no parseable (datos antiguos o corruptos) y
+    // comparar eventId como string. Antes, un solo eventId no-string tumbaba /analytics y
+    // /recommendations con 500 de forma permanente.
+    const sortedEvents = events
+      .filter((e) => e && Number.isFinite(Date.parse(e.occurredAt)))
+      .sort((a, b) => {
+        const timeDiff = Date.parse(a.occurredAt) - Date.parse(b.occurredAt);
+        if (timeDiff !== 0) return timeDiff;
+        return String(a.eventId ?? '').localeCompare(String(b.eventId ?? ''));
+      });
 
     // Ventana del DIA del usuario: limites calculados en SU zona horaria y convertidos a UTC.
     // Intervalo semiabierto [inicio, fin): un evento exactamente a las 00:00 del dia siguiente

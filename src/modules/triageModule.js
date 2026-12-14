@@ -15,8 +15,15 @@ async function triage(event, store, ctx) {
     }
 
     // Reutilizar triaje si ya existe
+    // Se devuelven las subtareas VIGENTES del caso: triageResult.subtasks es la copia original
+    // (todas done:false) y quedaba desactualizada al completar subtareas.
     if (existingCase.triageResult) {
-      return ok(existingCase.triageResult);
+      return ok({
+        ...existingCase.triageResult,
+        subtasks: Array.isArray(existingCase.subtasks)
+          ? existingCase.subtasks
+          : existingCase.triageResult.subtasks,
+      });
     }
 
     // Validar que haya modelo configurado

@@ -105,9 +105,15 @@ function createRouter(modules = {}) {
       if (!match) continue;
 
       const pathParameters = { ...(event?.pathParameters || {}) };
-      route.paramNames.forEach((name, idx) => {
-        pathParameters[name] = decodeURIComponent(match[idx + 1]);
-      });
+      try {
+        route.paramNames.forEach((name, idx) => {
+          pathParameters[name] = decodeURIComponent(match[idx + 1]);
+        });
+      } catch {
+        // Una secuencia % invalida (p.ej. /cases/%E0%A4%A) lanzaba URIError FUERA del try del
+        // handler: la Lambda fallaba y API Gateway devolvia 500 sin la envoltura {error}.
+        return fail(400, 'VALIDATION_ERROR', 'malformed path parameter');
+      }
 
       const enrichedEvent = {
         ...event,

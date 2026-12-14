@@ -72,7 +72,15 @@ export default function App() {
   }, []);
 
   const hydrateMissingDetails = useCallback(async (list: CaseSummary[]) => {
+    // Si el backend ya envia los conteos de subtareas en GET /cases, no hace falta pedir el
+    // detalle de cada caso (N+1). Con el throttling del stage (burst 10) eso causaba 429 al
+    // cargar la lista con 10+ casos. Solo se hidratan casos sin conteos (modo mock antiguo).
     const missingIds = list
+      .filter(
+        (item) =>
+          typeof item.subtasksCount !== 'number' ||
+          typeof item.subtasksDoneCount !== 'number'
+      )
       .map((item) => item.caseId)
       .filter((id) => !caseDetailsRef.current[id]);
 
