@@ -289,6 +289,15 @@ function runStoreContract(test, label, makeStore) {
     assert.equal((await store.getFocusState(userId)).activeCaseId, 'case-p1');
   });
 
+  t('completeSubtaskAtomic: subtarea sin atributo done cuenta como pendiente', async () => {
+    const store = await makeStore();
+    const userId = uniqueUser('no-done');
+    await store.putCase(caseFixture(userId, 'case-nd', { subtasks: [{ id: 'st-1', text: 'sin done' }] }));
+    const res = await store.completeSubtaskAtomic(userId, 'case-nd', 'st-1', subtaskEvent(userId, 'case-nd', 'st-1'), '2026-12-14T10:05:00.000Z');
+    assert.equal(res.duplicate, false);
+    assert.equal(res.caseItem.subtasks[0].done, true);
+  });
+
   t('putEvent: idempotente por eventId', async () => {
     const store = await makeStore();
     const userId = uniqueUser('put');

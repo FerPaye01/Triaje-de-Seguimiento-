@@ -38,7 +38,7 @@ Efecto sobre los indicadores (Req 5 y 6): solo desaparecen eventos de re-enfoque
 
 ## Concurrencia y varias pestañas
 
-- El caso activo es por usuario. Dos pestañas que enfocan el mismo caso a la vez producen un solo `context_switch` (prueba `focus: dos pestanas enfocan el mismo caso a la vez`).
+- El caso activo es por usuario. Dos pestañas que enfocan el mismo caso a la vez producen un solo `context_switch`. Evidencia: la lógica con `memoryStore` (prueba `focus: dos pestanas enfocan el mismo caso a la vez`, que en memoria se ejecuta en serie) y la rama de relectura de `dynamoStore` con respuestas simuladas; el intercalado real en DynamoDB está pendiente.
 - Focos simultáneos a casos distintos: la transacción condiciona el estado a la `version` leída; si otra solicitud lo cambió, se relee y se decide otra vez (máx. 3 intentos, después `409 CONFLICT`). Cada cambio confirmado queda registrado y el caso activo final coincide con el `context_switch` más reciente.
 - `occurredAt` nunca es anterior ni igual al cambio previo (`activeSince + 1 ms` si el reloj de la instancia va atrasado), así el orden por tiempo coincide con el orden de confirmación.
 - Dentro de una pestaña, `focusQueue.ts` envía los focos en orden de clic; sin la cola, dos clics rápidos podrían llegar invertidos y dejar activo un caso que ya no está en pantalla.
@@ -52,6 +52,8 @@ Efecto sobre los indicadores (Req 5 y 6): solo desaparecen eventos de re-enfoque
 - Los eventos antiguos escritos por clientes permanecen en la tabla; no se migran.
 
 ## Pruebas
+
+Qué demuestra cada nivel de prueba y qué queda pendiente de DynamoDB Local o real: `docs/store-guarantees.md`. Las pruebas con `memoryStore` no ejecutan solicitudes intercaladas; la concurrencia real en DynamoDB no está verificada.
 
 - `tests/focusModule.test.js` (semántica, pestañas, reloj, validaciones, analítica).
 - `tests/storeContract.shared.js` (mismos escenarios en memoria y, con `DYNAMODB_LOCAL_ENDPOINT`, en DynamoDB Local; esta última no se ejecutó porque DynamoDB Local no está instalado).

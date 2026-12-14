@@ -67,6 +67,7 @@ test('completeSubtaskAtomic: lectura consistente, condicion "no completada", sta
   assert.match(Update.ConditionExpression, /attribute_exists\(SK\)/);
   assert.match(Update.ConditionExpression, /#subtasks\[0\]\.#id = :subtaskId/);
   assert.match(Update.ConditionExpression, /#subtasks\[0\]\.#done <> :done/);
+  assert.match(Update.ConditionExpression, /attribute_not_exists\(#subtasks\[0\]\.#done\) OR/);
   assert.match(Update.UpdateExpression, /#subtasks\[0\]\.#done = :done/);
   // `status` es palabra reservada de DynamoDB: debe ir con alias.
   const statusAlias = Object.entries(Update.ExpressionAttributeNames).find(([, v]) => v === 'status')?.[0];

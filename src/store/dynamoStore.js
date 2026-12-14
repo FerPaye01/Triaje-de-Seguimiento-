@@ -356,7 +356,9 @@ function createDynamoStore({ tableName, region, docClient: injectedDocClient } =
               TableName: tableName,
               Key: { PK: pk, SK: caseSk(caseId) },
               UpdateExpression: `SET ${setClauses.join(', ')}`,
-              ConditionExpression: `attribute_exists(SK) AND #subtasks[${idx}].#id = :subtaskId AND #subtasks[${idx}].#done <> :done`,
+              // attribute_not_exists: una subtarea sin `done` cuenta como pendiente (igual que
+              // memoryStore). En DynamoDB `<>` contra un atributo inexistente evalua a falso.
+              ConditionExpression: `attribute_exists(SK) AND #subtasks[${idx}].#id = :subtaskId AND (attribute_not_exists(#subtasks[${idx}].#done) OR #subtasks[${idx}].#done <> :done)`,
               ExpressionAttributeNames: names,
               ExpressionAttributeValues: values,
             },

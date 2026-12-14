@@ -17,6 +17,8 @@ Aplicación serverless para el Hackathon Código Facilito AWS (diciembre 2026): 
 
 El detalle de lo pendiente para producción está en [`docs/aws-audit.md`](docs/aws-audit.md) (sección "Preparación para despliegue").
 
+> **Sin autenticación: la API no está preparada para publicación pública.** Todas las solicitudes, casos y cambios de contexto pertenecen a una identidad demo compartida ([`docs/identity.md`](docs/identity.md)). Qué garantías de persistencia están verificadas y cuáles siguen pendientes de DynamoDB Local o real: [`docs/store-guarantees.md`](docs/store-guarantees.md).
+
 ## Desarrollo local (sin AWS)
 
 Requisitos: Node.js 22+ (probado con Node 26).

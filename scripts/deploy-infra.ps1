@@ -102,6 +102,9 @@ Resources:
                   - dynamodb:GetItem
                   - dynamodb:Query
                   - dynamodb:UpdateItem
+                  # TransactWriteItems exige permiso por cada accion que contiene; el foco usa
+                  # ConditionCheck (lo verifica tests/deployInfraConsistency.test.js).
+                  - dynamodb:ConditionCheckItem
                 Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/triage_app'
               - Effect: Allow
                 Action:

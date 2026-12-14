@@ -46,6 +46,24 @@ test('.env.example usa un modelo de la lista permitida', () => {
   assert.ok(psAllowedList.includes(envModel), `BEDROCK_MODEL_ID=${envModel} no esta en la lista permitida`);
 });
 
+test('el IAM de DynamoDB cubre cada operacion que usa dynamoStore (incluidas las de transacciones)', () => {
+  const store = fs.readFileSync(path.join(__dirname, '..', 'src', 'store', 'dynamoStore.js'), 'utf8');
+  // Comando del SDK u operacion dentro de TransactItems -> accion IAM requerida.
+  const required = new Set();
+  if (/new PutCommand\(|\bPut:\s*\{/.test(store)) required.add('dynamodb:PutItem');
+  if (/new GetCommand\(/.test(store)) required.add('dynamodb:GetItem');
+  if (/new QueryCommand\(/.test(store)) required.add('dynamodb:Query');
+  if (/new UpdateCommand\(|\bUpdate:\s*\{/.test(store)) required.add('dynamodb:UpdateItem');
+  if (/\bConditionCheck:\s*\{/.test(store)) required.add('dynamodb:ConditionCheckItem');
+  if (/\bDelete:\s*\{|new DeleteCommand\(/.test(store)) required.add('dynamodb:DeleteItem');
+  assert.ok(required.has('dynamodb:ConditionCheckItem'), 'se espera ConditionCheck en el foco');
+
+  const granted = new Set(script.match(/dynamodb:[A-Za-z]+/g) || []);
+  for (const action of required) {
+    assert.ok(granted.has(action), `falta ${action} en el rol de la Lambda`);
+  }
+});
+
 test('el template no define AWS_REGION en la Lambda (variable reservada por el runtime)', () => {
   assert.doesNotMatch(script, /^\s+AWS_REGION:/m);
 });
