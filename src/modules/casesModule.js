@@ -52,13 +52,21 @@ async function create(event, store, ctx) {
 async function list(event, store, ctx) {
   try {
     const cases = await store.queryCases(ctx.demoUserId);
-    const summary = cases.map(c => ({
-      caseId: c.caseId,
-      status: c.status,
-      priority: c.priority,
-      note: c.note,
-      updatedAt: c.updatedAt,
-    }));
+    // subtasksCount / subtasksDoneCount ya estan tipados en el frontend (CaseSummary).
+    // Enviarlos evita un GET /cases/{id} por caso al cargar la lista (N+1), que con el
+    // throttling del stage (burst 10) produce 429 con ~10 casos.
+    const summary = cases.map((c) => {
+      const subtasks = Array.isArray(c.subtasks) ? c.subtasks : [];
+      return {
+        caseId: c.caseId,
+        status: c.status,
+        priority: c.priority,
+        note: c.note,
+        updatedAt: c.updatedAt,
+        subtasksCount: subtasks.length,
+        subtasksDoneCount: subtasks.filter((s) => s && s.done === true).length,
+      };
+    });
     return ok(summary);
   } catch (err) {
     console.error('casesModule.list error:', err);
