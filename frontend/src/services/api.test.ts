@@ -66,7 +66,7 @@ test('Demo client: triaje reutiliza resultado persistido y PATCH exige resolved 
   await client.updateCase(created.caseId, { subtaskId, done: true });
   assert.equal(mockStore.getEventsLog().length, eventsBeforePatch + 1);
 
-  // No permite desmarcar subtarea ni reabrir caso
+  // No permite desmarcar subtareas ni status desconocidos (mismo contrato que el backend)
   await assert.rejects(
     () =>
       client.updateCase(created.caseId, {
@@ -78,9 +78,9 @@ test('Demo client: triaje reutiliza resultado persistido y PATCH exige resolved 
   await assert.rejects(
     () =>
       client.updateCase(created.caseId, {
-        status: 'open' as unknown as 'resolved',
+        status: 'closed' as unknown as 'resolved',
       }),
-    (err) => err instanceof ApiError && err.status === 400 && err.code === 'VALIDATION_ERROR'
+    (err) => err instanceof ApiError && err.status === 400 && err.field === 'status'
   );
 
   const resolved = await client.updateCase(created.caseId, { status: 'resolved' });
@@ -103,6 +103,63 @@ test('Demo client: emitContextSwitch conserva sessionId y reutiliza eventId idem
   });
   assert.equal(retry.event.eventId, first.event.eventId);
   assert.equal(retry.result.duplicate, true);
+});
+
+test('Demo client: misma Idempotency-Key devuelve el mismo caso; otra nota con la misma clave => 409', async () => {
+  const mockStore = createMockApiStore();
+  const client = createDemoClient({ mockStore });
+  const before = (await client.listCases()).length;
+
+  const a = await client.createCase('Cobro repetido', { idempotencyKey: 'req-abc-123456' });
+  const b = await client.createCase('Cobro repetido', { idempotencyKey: 'req-abc-123456' });
+  assert.equal(a.caseId, b.caseId);
+  assert.equal((await client.listCases()).length, before + 1);
+
+  await assert.rejects(
+    () => client.createCase('Otra nota', { idempotencyKey: 'req-abc-123456' }),
+    (err) => err instanceof ApiError && err.status === 409 && err.code === 'CONFLICT' && err.field === 'Idempotency-Key'
+  );
+});
+
+test('Demo client: PATCH con status y subtarea invalida no aplica el status (todo-o-nada)', async () => {
+  const mockStore = createMockApiStore();
+  const client = createDemoClient({ mockStore });
+  const created = await client.createCase('Error urgente en factura');
+  await client.triageCase(created.caseId);
+
+  await assert.rejects(
+    () => client.updateCase(created.caseId, { status: 'resolved', subtaskId: 'no-existe', done: true } as never),
+    (err) => err instanceof ApiError && err.status === 404
+  );
+  const after = await client.getCase(created.caseId);
+  assert.equal(after.status, 'open');
+});
+
+test('HTTP client: createCase envia Idempotency-Key sin perder Content-Type', async () => {
+  let captured: RequestInit | undefined;
+  const fakeFetch: typeof fetch = async (_input, init) => {
+    captured = init;
+    return new Response(JSON.stringify({ data: { caseId: 'case-1', note: 'x' } }), {
+      status: 201,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  const httpClient = createHttpClient({ baseUrl: 'https://api.example.com', fetchFn: fakeFetch });
+  await httpClient.createCase('x', { idempotencyKey: 'req-key-0001' });
+
+  const headers = captured?.headers as Record<string, string>;
+  assert.equal(headers['Idempotency-Key'], 'req-key-0001');
+  assert.equal(headers['Content-Type'], 'application/json');
+  assert.equal(captured?.method, 'POST');
+  assert.equal(captured?.body, JSON.stringify({ note: 'x' }));
+});
+
+test('generateIdempotencyKey cumple el formato que valida el backend', async () => {
+  const { generateIdempotencyKey } = await import('./api');
+  for (let i = 0; i < 20; i++) {
+    const key = generateIdempotencyKey();
+    assert.match(key, /^[A-Za-z0-9_.:-]{8,128}$/);
+  }
 });
 
 test('Demo client: recomendaciones devuelve 3 sugerencias prácticas en español y disclaimer', async () => {

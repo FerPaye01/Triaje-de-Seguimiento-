@@ -113,6 +113,8 @@ export function createMockApiStore(options: { nowFn?: () => number } = {}) {
   let cases: CaseItem[] = clone(seed.cases);
   let events: ActivityEvent[] = clone(seed.events);
   let caseCounter = 100;
+  // Idempotency-Key -> caseId, igual que el backend (repetir la creacion devuelve el mismo caso).
+  let idempotencyIndex = new Map<string, string>();
 
   return {
     getEventsLog(): ActivityEvent[] {
@@ -124,9 +126,10 @@ export function createMockApiStore(options: { nowFn?: () => number } = {}) {
       cases = clone(fresh.cases);
       events = clone(fresh.events);
       caseCounter = 100;
+      idempotencyIndex = new Map();
     },
 
-    async createCase(payload: { note?: string }): Promise<ApiEnvelope<CaseItem>> {
+    async createCase(payload: { note?: string; idempotencyKey?: string }): Promise<ApiEnvelope<CaseItem>> {
       const note = typeof payload?.note === 'string' ? payload.note.trim() : '';
       if (!note) {
         return {
@@ -141,9 +144,28 @@ export function createMockApiStore(options: { nowFn?: () => number } = {}) {
         };
       }
 
+      const key = payload?.idempotencyKey;
+      if (key && idempotencyIndex.has(key)) {
+        const existing = cases.find((c) => c.caseId === idempotencyIndex.get(key));
+        if (existing && existing.note === note) {
+          return { status: 201, body: { data: clone(existing) } };
+        }
+        return {
+          status: 409,
+          body: {
+            error: {
+              code: 'CONFLICT',
+              message: 'Idempotency-Key was already used with a different request',
+              field: 'Idempotency-Key',
+            },
+          },
+        };
+      }
+
       caseCounter += 1;
       const nowIso = nowUtcIso(nowFn());
       const caseId = `case-${caseCounter.toString(16)}`;
+      if (key) idempotencyIndex.set(key, caseId);
       const newCase: CaseItem = {
         caseId,
         userId: DEMO_USER_ID,
@@ -260,23 +282,22 @@ export function createMockApiStore(options: { nowFn?: () => number } = {}) {
 
       const nowIso = nowUtcIso(nowFn());
 
-      if (hasStatus) {
-        if (payload.status !== 'resolved') {
-          return {
-            status: 400,
-            body: {
-              error: {
-                code: 'VALIDATION_ERROR',
-                message: 'Solo se permite actualizar el estado del caso a resolved.',
-                field: 'status',
-              },
+      // Igual que el backend: se valida TODO antes de aplicar nada, y status + subtarea se
+      // aplican juntos (no queda un cambio a medias si la subtarea no es valida).
+      if (hasStatus && payload.status !== 'resolved' && payload.status !== 'open') {
+        return {
+          status: 400,
+          body: {
+            error: {
+              code: 'VALIDATION_ERROR',
+              message: 'status must be one of: open, resolved',
+              field: 'status',
             },
-          };
-        }
-        found.status = 'resolved';
-        found.updatedAt = nowIso;
+          },
+        };
       }
 
+      let target: CaseItem['subtasks'][number] | undefined;
       if (hasSubtask && payload.subtaskId) {
         if (payload.done !== true) {
           return {
@@ -291,7 +312,7 @@ export function createMockApiStore(options: { nowFn?: () => number } = {}) {
           };
         }
 
-        const target = found.subtasks.find((st) => st.id === payload.subtaskId);
+        target = found.subtasks.find((st) => st.id === payload.subtaskId);
         if (!target) {
           return {
             status: 404,
@@ -303,7 +324,14 @@ export function createMockApiStore(options: { nowFn?: () => number } = {}) {
             },
           };
         }
+      }
 
+      if (hasStatus && payload.status) {
+        found.status = payload.status;
+        found.updatedAt = nowIso;
+      }
+
+      if (target && !target.done) {
         target.done = true;
         if (found.triageResult && Array.isArray(found.triageResult.subtasks)) {
           const triageSubtask = found.triageResult.subtasks.find(

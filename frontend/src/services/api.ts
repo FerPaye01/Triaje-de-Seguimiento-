@@ -38,7 +38,11 @@ export class ApiError extends Error {
 export interface ApiClient {
   readonly mode: ApiMode;
   getSessionId(): string;
-  createCase(note: string): Promise<CaseItem>;
+  /**
+   * Crea un caso. `idempotencyKey` se envia como cabecera `Idempotency-Key`: reintentar la MISMA
+   * creacion con la misma clave devuelve el caso ya creado en lugar de duplicarlo.
+   */
+  createCase(note: string, options?: { idempotencyKey?: string }): Promise<CaseItem>;
   listCases(): Promise<CaseSummary[]>;
   getCase(caseId: string): Promise<CaseItem>;
   updateCase(
@@ -60,6 +64,14 @@ export function generateIdempotentEventId(): string {
   }
   const rand = Math.random().toString(16).slice(2, 10);
   return `evt-${Date.now().toString(16)}-${rand}`;
+}
+
+/** Clave para la cabecera Idempotency-Key (8-128 caracteres [A-Za-z0-9_.:-]). */
+export function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `req-${crypto.randomUUID()}`;
+  }
+  return `req-${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 12)}`;
 }
 
 export function createSessionId(): string {
@@ -172,8 +184,8 @@ export function createDemoClient(
       return sessionId;
     },
 
-    async createCase(note: string): Promise<CaseItem> {
-      const res = await mockStore.createCase({ note });
+    async createCase(note: string, options: { idempotencyKey?: string } = {}): Promise<CaseItem> {
+      const res = await mockStore.createCase({ note, idempotencyKey: options.idempotencyKey });
       return unwrapEnvelope(res.status, res.body);
     },
 
@@ -248,12 +260,14 @@ export function createHttpClient(options: {
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let response: Response;
     try {
+      // `init` primero y `headers` despues: si init trae headers propios se combinan con
+      // Content-Type en lugar de reemplazarlo.
       response = await fetchFn(`${baseUrl}${path}`, {
+        ...init,
         headers: {
           'Content-Type': 'application/json',
-          ...(init?.headers || {}),
+          ...((init?.headers as Record<string, string>) || {}),
         },
-        ...init,
       });
     } catch {
       throw new ApiError({
@@ -280,10 +294,11 @@ export function createHttpClient(options: {
       return sessionId;
     },
 
-    async createCase(note: string): Promise<CaseItem> {
+    async createCase(note: string, options: { idempotencyKey?: string } = {}): Promise<CaseItem> {
       return request<CaseItem>('/cases', {
         method: 'POST',
         body: JSON.stringify({ note }),
+        ...(options.idempotencyKey ? { headers: { 'Idempotency-Key': options.idempotencyKey } } : {}),
       });
     },
 

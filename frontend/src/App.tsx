@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getLampPalette } from './config/config';
-import { apiClient, generateIdempotentEventId } from './services/api';
+import { apiClient, generateIdempotencyKey, generateIdempotentEventId } from './services/api';
 import type {
   ActiveView,
   AnalyticsIndicators,
@@ -48,6 +48,11 @@ export default function App() {
     useState<RecommendationsResponse | null>(null);
   const [isLoadingRecommendations, setIsLoadingRecommendations] = useState(false);
   const [recommendationsError, setRecommendationsError] = useState('');
+
+  // Clave de idempotencia de la creación en curso: si POST /cases falla (p. ej. la respuesta se
+  // pierde) y el usuario reintenta la MISMA nota, se reutiliza la clave y el backend devuelve el
+  // caso ya creado en lugar de duplicarlo. Se descarta al crear con éxito o al cambiar la nota.
+  const pendingCreateRef = useRef<{ note: string; key: string } | null>(null);
 
   // Conserva eventId y occurredAt si se reintenta la emisión de un mismo cambio de caso
   const pendingContextSwitchRef = useRef<{
@@ -200,7 +205,13 @@ export default function App() {
   const handleCreateCase = async (note: string) => {
     setIsCreatingCase(true);
     try {
-      const created = await apiClient.createCase(note);
+      if (!pendingCreateRef.current || pendingCreateRef.current.note !== note) {
+        pendingCreateRef.current = { note, key: generateIdempotencyKey() };
+      }
+      const created = await apiClient.createCase(note, {
+        idempotencyKey: pendingCreateRef.current.key,
+      });
+      pendingCreateRef.current = null;
       setSelectedCaseId(created.caseId);
       setSelectedCaseDetail(created);
       cacheCaseDetail(created);
