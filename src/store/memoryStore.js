@@ -1,4 +1,5 @@
 const { ConflictError } = require('../errors');
+const { nextFocusInstant } = require('./focusState');
 
 function clone(obj) {
   return obj === undefined ? undefined : JSON.parse(JSON.stringify(obj));
@@ -11,6 +12,7 @@ function clone(obj) {
 function createMemoryStore(seed = {}) {
   const cases = new Map();
   const events = new Map();
+  const focusStates = new Map(); // userId -> estado de foco (ver focusState.js)
   let failNextTransactionError = null;
 
   if (Array.isArray(seed.cases)) {
@@ -55,6 +57,13 @@ function createMemoryStore(seed = {}) {
     }
     cases.set(caseKey, clone(caseItem));
     events.set(eventKey, clone(eventItem));
+    const prev = focusStates.get(caseItem.userId);
+    focusStates.set(caseItem.userId, {
+      userId: caseItem.userId,
+      activeCaseId: caseItem.caseId,
+      activeSince: eventItem.occurredAt,
+      version: (prev?.version || 0) + 1,
+    });
     return { created: true, caseItem: clone(caseItem) };
   }
 
@@ -173,6 +182,36 @@ function createMemoryStore(seed = {}) {
     };
   }
 
+  async function getFocusState(userId) {
+    const state = focusStates.get(userId);
+    return state ? clone(state) : null;
+  }
+
+  // Espejo de dynamoStore.focusCaseAtomic. En memoria la lectura y la escritura no se intercalan
+  // con otras solicitudes (no hay await entre ellas), equivalente a la transaccion condicional.
+  async function focusCaseAtomic(userId, caseId, { now, eventId, sessionId = null }) {
+    const state = focusStates.get(userId) || null;
+    if (state && state.activeCaseId === caseId) {
+      return { found: true, switched: false, state: clone(state) };
+    }
+    if (!cases.has(`${userId}#${caseId}`)) {
+      return { found: false };
+    }
+    const armed = takeArmedFailure();
+    if (armed) throw armed;
+    const eventKey = `${userId}#${eventId}`;
+    if (events.has(eventKey)) {
+      throw new ConflictError('EVENT_ID_COLLISION', 'the context_switch event id already exists');
+    }
+
+    const occurredAt = nextFocusInstant(now, state?.activeSince);
+    const nextState = { userId, activeCaseId: caseId, activeSince: occurredAt, version: (state?.version || 0) + 1 };
+    const eventItem = { eventId, eventType: 'context_switch', userId, caseId, sessionId, occurredAt };
+    focusStates.set(userId, nextState);
+    events.set(eventKey, clone(eventItem));
+    return { found: true, switched: true, event: clone(eventItem), state: clone(nextState) };
+  }
+
   return {
     putCase,
     createCaseWithEventAtomic,
@@ -183,6 +222,8 @@ function createMemoryStore(seed = {}) {
     putEvent,
     queryEvents,
     completeSubtaskAtomic,
+    getFocusState,
+    focusCaseAtomic,
     setFailNextTransaction,
   };
 }

@@ -1,14 +1,14 @@
 // e2eFlow.test.js — Recorrido E2E local del backend completo a traves del ROUTER real,
 // con memoryStore y Bedrock SIMULADO (modulos triage/recommendation inyectados). CERO AWS.
 //
-// Modulos reales ejercitados: router, casesModule, eventsModule, analyticsModule (incl. bottlenecks).
+// Modulos reales ejercitados: router, casesModule, focusModule, analyticsModule (incl. bottlenecks).
 // Simulado: SOLO la salida de Bedrock (triage/recommendation), para no invocar el modelo ni la red.
 //
 // Flujo cubierto (un solo recorrido, en orden):
 //   1. POST /cases                 crea caso (emite case_created atomico)
 //   2. POST /cases/{id}/triage     triaje (Bedrock simulado) -> persiste priority/subtasks/draft
 //   3. GET  /cases/{id}            detalle con triageResult
-//   4. POST /events                context_switch hacia otro caso
+//   4. POST /cases/{id}/focus      foco; el backend registra context_switch solo si cambia el caso activo
 //   5. PATCH /cases/{id}           completa subtarea (emite subtask_completed atomico)
 //   6. PATCH /cases/{id}           resuelve el caso
 //   7. GET  /analytics             indicadores + bottlenecks sobre los eventos reales del dia
@@ -118,20 +118,20 @@ test('E2E: recorrido completo del backend via router (memoryStore + Bedrock simu
   assert.ok(detail.body.data.triageResult);
   assert.equal(detail.body.data.subtasks.length, 2);
 
-  // 4. context_switch hacia el otro caso (frontend emitiria esto al cambiar de caso activo)
-  const ctxSwitch = await call('POST', '/events', {
-    eventId: 'evt-cs-1', eventType: 'context_switch', userId: 'demo-user-001',
-    caseId: otherId, occurredAt: '2026-12-13T22:00:00Z',
-  });
-  assert.equal(ctxSwitch.status, 200);
-  assert.equal(ctxSwitch.body.data.accepted, true);
+  // 4. Foco: el otro caso acaba de crearse, ya es el caso activo => no hay cambio de contexto.
+  const focusOther = await call('POST', `/cases/${otherId}/focus`);
+  assert.equal(focusOther.status, 200);
+  assert.equal(focusOther.body.data.switched, false);
 
-  // 4b. Reenvio idempotente del mismo evento: no duplica
-  const ctxDup = await call('POST', '/events', {
-    eventId: 'evt-cs-1', eventType: 'context_switch', userId: 'demo-user-001',
-    caseId: otherId, occurredAt: '2026-12-13T22:00:00Z',
-  });
-  assert.equal(ctxDup.body.data.duplicate, true);
+  // 4b. Volver al caso principal SI es un cambio real: el backend registra context_switch.
+  const focusMain = await call('POST', `/cases/${caseId}/focus`, { sessionId: 'sess-e2e' });
+  assert.equal(focusMain.status, 200);
+  assert.equal(focusMain.body.data.switched, true);
+  assert.equal(focusMain.body.data.activeCaseId, caseId);
+
+  // 4c. Reintento (o segunda pestana) sobre el mismo caso: no duplica.
+  const focusRetry = await call('POST', `/cases/${caseId}/focus`, { sessionId: 'sess-e2e' });
+  assert.equal(focusRetry.body.data.switched, false);
 
   // 5. Completar una subtarea del caso principal (emite subtask_completed atomico)
   const patchSub = await call('PATCH', `/cases/${caseId}`, { subtaskId: 'st-1', done: true });
@@ -171,6 +171,10 @@ test('E2E: recorrido completo del backend via router (memoryStore + Bedrock simu
   // eventos esperados: 2x case_created (backend) + 1 context_switch + 1 subtask_completed = 4
   const byType = allEvents.reduce((acc, e) => { acc[e.eventType] = (acc[e.eventType] || 0) + 1; return acc; }, {});
   assert.equal(byType.case_created, 2, 'un case_created por caso');
-  assert.equal(byType.context_switch, 1, 'un context_switch (idempotente, no duplicado)');
+  assert.equal(byType.context_switch, 1, 'un context_switch: solo el cambio real de caso activo');
+  const sw = allEvents.find((e) => e.eventType === 'context_switch');
+  assert.equal(sw.caseId, caseId);
+  assert.equal(sw.sessionId, 'sess-e2e');
+  assert.ok(Date.parse(sw.occurredAt) >= ctx.now, 'occurredAt lo fija el servidor (nunca antes del cambio previo)');
   assert.equal(byType.subtask_completed, 1, 'un subtask_completed por la subtarea completada');
 });

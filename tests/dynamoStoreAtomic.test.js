@@ -19,7 +19,7 @@ function createFakeDocClient() {
   };
 }
 
-test('createCaseWithEventAtomic envia UNA transaccion con ambos Put, sin invocar AWS', async () => {
+test('createCaseWithEventAtomic envia UNA transaccion: Put caso + Put evento + Update caso activo, sin invocar AWS', async () => {
   const fake = createFakeDocClient();
   const store = createDynamoStore({ tableName: 'triage_app', region: 'us-east-2', docClient: fake });
 
@@ -42,8 +42,10 @@ test('createCaseWithEventAtomic envia UNA transaccion con ambos Put, sin invocar
   // Es un TransactWriteCommand.
   assert.equal(command.constructor.name, 'TransactWriteCommand');
 
-  const items = command.input.TransactItems;
-  assert.equal(items.length, 2, 'la transaccion debe contener exactamente 2 Put');
+  const allItems = command.input.TransactItems;
+  assert.equal(allItems.length, 3, 'la transaccion debe contener 2 Put + 1 Update del estado de foco');
+  assert.equal(allItems[2].Update.Key.SK, 'STATE#focus');
+  const items = allItems.slice(0, 2);
 
   // Ambos son Put.
   assert.ok(items[0].Put, 'primer item debe ser Put');

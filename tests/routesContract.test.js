@@ -67,25 +67,30 @@ test('PATCH /cases/{id} resolved => 200; refleja status', async () => {
   assert.equal(patch.parsed.data.status, 'resolved');
 });
 
-test('POST /events context_switch (caso existente) => 200 { data: { accepted } }', async () => {
+test('POST /cases/{id}/focus => 200 { data: { activeCaseId, activeSince, switched } }', async () => {
   const store = createMemoryStore();
   const ctx = makeCtx();
-  const create = await dispatch(store, ctx, 'POST', '/cases', { note: 'x' });
-  const caseId = create.parsed.data.caseId;
-  const body = {
-    eventId: 'e1', eventType: 'context_switch', userId: 'demo-user-001',
-    caseId, occurredAt: '2026-12-13T22:00:00Z',
-  };
-  const res = await dispatch(store, ctx, 'POST', '/events', body);
+  const a = (await dispatch(store, ctx, 'POST', '/cases', { note: 'a' })).parsed.data.caseId;
+  const b = (await dispatch(store, ctx, 'POST', '/cases', { note: 'b' })).parsed.data.caseId;
+  const res = await dispatch(store, ctx, 'POST', `/cases/${a}/focus`);
   assert.equal(res.statusCode, 200);
-  assert.equal(res.parsed.data.accepted, true);
+  assert.deepEqual(Object.keys(res.parsed.data).sort(), ['activeCaseId', 'activeSince', 'switched']);
+  assert.equal(res.parsed.data.activeCaseId, a);
+  assert.equal(res.parsed.data.switched, true, 'b era el caso activo (recien creado)');
+  assert.ok(b);
 });
 
-test('POST /events sin caseId => 400 { error }', async () => {
-  const body = { eventId: 'e2', eventType: 'context_switch', userId: 'demo-user-001', occurredAt: '2026-12-13T22:00:00Z' };
+test('POST /cases/{id}/focus caso inexistente => 404 NOT_FOUND', async () => {
+  const { statusCode, parsed } = await dispatch(createMemoryStore(), makeCtx(), 'POST', '/cases/nope/focus');
+  assert.equal(statusCode, 404);
+  assert.equal(parsed.error.code, 'NOT_FOUND');
+});
+
+test('POST /events retirado => 404 (los clientes ya no escriben eventos)', async () => {
+  const body = { eventId: 'e2', eventType: 'context_switch', userId: 'demo-user-001', caseId: 'x', occurredAt: '2026-12-13T22:00:00Z' };
   const { statusCode, parsed } = await dispatch(createMemoryStore(), makeCtx(), 'POST', '/events', body);
-  assert.equal(statusCode, 400);
-  assert.ok(parsed.error);
+  assert.equal(statusCode, 404);
+  assert.equal(parsed.error.code, 'NOT_FOUND');
 });
 
 test('GET /analytics => 200 con Analytics_Indicators (incluye bottlenecks)', async () => {

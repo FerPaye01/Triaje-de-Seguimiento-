@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createMemoryStore } = require('../src/store/memoryStore');
 const casesModule = require('../src/modules/casesModule');
-const eventsModule = require('../src/modules/eventsModule');
+const focusModule = require('../src/modules/focusModule');
 const { getContext } = require('../src/config');
 
 const CTX = { ...getContext(), demoUserId: 'demo-user-001' };
@@ -38,24 +38,20 @@ test('D3: casesModule.create con nota valida sigue devolviendo 201', async () =>
   assert.equal(res.statusCode, 201);
 });
 
-test('D3: eventsModule.ingest con JSON malformado => 400 VALIDATION_ERROR (no 500)', async () => {
+test('D3: focusModule.focus con JSON malformado => 400 VALIDATION_ERROR (no 500)', async () => {
   const store = createMemoryStore();
-  const res = await eventsModule.ingest(withRawBody('{ broken'), store, CTX);
+  const res = await focusModule.focus({ ...withRawBody('{ broken'), pathParameters: { caseId: 'case-1' } }, store, CTX);
   assert.equal(res.statusCode, 400);
   assert.equal(JSON.parse(res.body).error.code, 'VALIDATION_ERROR');
 });
 
-test('D3: eventsModule.ingest con evento valido sigue funcionando (200)', async () => {
-  // El caso debe existir: ingest valida existencia para eventos distintos de case_created (404 si no).
+test('D3: focusModule.focus sobre caso existente sigue funcionando (200)', async () => {
   const store = createMemoryStore({
     cases: [{ caseId: 'case-1', userId: 'demo-user-001', status: 'open', updatedAt: '2026-12-13T20:00:00Z' }],
   });
-  const ev = {
-    eventId: 'e1', eventType: 'context_switch', userId: 'demo-user-001',
-    caseId: 'case-1', occurredAt: '2026-12-13T20:16:00Z',
-  };
-  const res = await eventsModule.ingest(withBody(ev), store, CTX);
+  const res = await focusModule.focus({ ...withBody({}), pathParameters: { caseId: 'case-1' } }, store, CTX);
   assert.equal(res.statusCode, 200);
+  assert.equal(JSON.parse(res.body).data.switched, true);
 });
 
 // ---------- 4b: atomicidad de case_created ----------

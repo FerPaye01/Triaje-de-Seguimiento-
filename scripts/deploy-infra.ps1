@@ -193,11 +193,12 @@ Resources:
       RouteKey: 'POST /cases/{caseId}/triage'
       Target: !Sub 'integrations/${LambdaIntegration}'
 
-  EventsRoute:
+  # POST /events se retiro (los clientes ya no escriben eventos). Unico registro de foco:
+  FocusRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:
       ApiId: !Ref HttpApi
-      RouteKey: 'POST /events'
+      RouteKey: 'POST /cases/{caseId}/focus'
       Target: !Sub 'integrations/${LambdaIntegration}'
 
   AnalyticsRoute:

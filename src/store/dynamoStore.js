@@ -8,6 +8,7 @@ const {
   TransactWriteCommand,
 } = require('@aws-sdk/lib-dynamodb');
 const { ConflictError } = require('../errors');
+const { FOCUS_STATE_SK, MAX_FOCUS_ATTEMPTS, nextFocusInstant } = require('./focusState');
 
 // Reintentos ante TransactionConflict (otra transaccion concurrente sobre los mismos items).
 // El SDK no reintenta TransactionCanceledException por si solo.
@@ -85,7 +86,7 @@ function createDynamoStore({ tableName, region, docClient: injectedDocClient } =
 
   /**
    * Crea el Case y su evento case_created en UNA transaccion (todo-o-nada). Ambos Put con
-   * attribute_not_exists(SK).
+   * attribute_not_exists(SK); en la misma transaccion el caso pasa a ser el caso activo.
    *
    * Resultado:
    * - `{ created: true, caseItem }` si se escribio.
@@ -111,6 +112,28 @@ function createDynamoStore({ tableName, region, docClient: injectedDocClient } =
         TransactItems: [
           { Put: { TableName: tableName, Item: caseEntry, ConditionExpression: 'attribute_not_exists(SK)' } },
           { Put: { TableName: tableName, Item: eventEntry, ConditionExpression: 'attribute_not_exists(SK)' } },
+          // El caso recien creado pasa a ser el caso activo (la UI lo abre), SIN context_switch:
+          // case_created ya representa ese momento (Req 5.2). Incrementa version para que un foco
+          // concurrente que leyo el estado anterior se reevalue.
+          {
+            Update: {
+              TableName: tableName,
+              Key: { PK: userPk(caseItem.userId), SK: FOCUS_STATE_SK },
+              UpdateExpression: 'SET #userId = :userId, #active = :caseId, #since = :since ADD #version :one',
+              ExpressionAttributeNames: {
+                '#userId': 'userId',
+                '#active': 'activeCaseId',
+                '#since': 'activeSince',
+                '#version': 'version',
+              },
+              ExpressionAttributeValues: {
+                ':userId': caseItem.userId,
+                ':caseId': caseItem.caseId,
+                ':since': eventItem.occurredAt,
+                ':one': 1,
+              },
+            },
+          },
         ],
       });
       return { created: true, caseItem: stripKeys(caseEntry) };
@@ -367,6 +390,74 @@ function createDynamoStore({ tableName, region, docClient: injectedDocClient } =
     return { found: true, subtaskFound: true, duplicate: false, caseItem: updatedCase };
   }
 
+  async function getFocusState(userId) {
+    const res = await docClient.send(
+      new GetCommand({
+        TableName: tableName,
+        Key: { PK: userPk(userId), SK: FOCUS_STATE_SK },
+        ConsistentRead: true,
+      })
+    );
+    return stripKeys(res.Item);
+  }
+
+  /**
+   * Registra que el usuario enfoca `caseId`. El backend decide si es un cambio real de caso activo:
+   * - mismo caso activo => `{ found: true, switched: false, state }`, sin escribir nada;
+   * - caso distinto => UNA transaccion: el caso existe (ConditionCheck) + estado de foco con
+   *   version esperada (concurrencia optimista) + evento context_switch nuevo.
+   *   => `{ found: true, switched: true, event, state }`;
+   * - caso inexistente => `{ found: false }`.
+   *
+   * Si otra escritura cambio el estado entre la lectura y la transaccion (otra pestana, una
+   * creacion), se relee y se vuelve a decidir; tras MAX_FOCUS_ATTEMPTS lanza
+   * ConflictError(CONCURRENT_UPDATE). occurredAt lo fija el servidor y es estrictamente creciente
+   * por usuario (ver nextFocusInstant).
+   */
+  async function focusCaseAtomic(userId, caseId, { now, eventId, sessionId = null }) {
+    const pk = userPk(userId);
+    for (let attempt = 1; attempt <= MAX_FOCUS_ATTEMPTS; attempt++) {
+      const state = await getFocusState(userId);
+      if (state && state.activeCaseId === caseId) {
+        return { found: true, switched: false, state };
+      }
+
+      const occurredAt = nextFocusInstant(now, state?.activeSince);
+      const nextState = {
+        userId,
+        activeCaseId: caseId,
+        activeSince: occurredAt,
+        version: (state?.version || 0) + 1,
+      };
+      const eventItem = { eventId, eventType: 'context_switch', userId, caseId, sessionId, occurredAt };
+
+      const stateCondition = state
+        ? { ConditionExpression: '#version = :expected', ExpressionAttributeNames: { '#version': 'version' }, ExpressionAttributeValues: { ':expected': state.version } }
+        : { ConditionExpression: 'attribute_not_exists(SK)' };
+
+      try {
+        await sendTransaction({
+          TransactItems: [
+            { ConditionCheck: { TableName: tableName, Key: { PK: pk, SK: caseSk(caseId) }, ConditionExpression: 'attribute_exists(SK)' } },
+            { Put: { TableName: tableName, Item: { PK: pk, SK: FOCUS_STATE_SK, ...nextState }, ...stateCondition } },
+            { Put: { TableName: tableName, Item: { PK: pk, SK: eventSk(eventId), ...eventItem }, ConditionExpression: 'attribute_not_exists(SK)' } },
+          ],
+        });
+        return { found: true, switched: true, event: eventItem, state: nextState };
+      } catch (err) {
+        if (!isTransactionCanceled(err)) throw err;
+        const [caseCode, stateCode, eventCode] = cancellationCodes(err);
+        if (caseCode === 'ConditionalCheckFailed') return { found: false };
+        if (eventCode === 'ConditionalCheckFailed') {
+          throw new ConflictError('EVENT_ID_COLLISION', 'the context_switch event id already exists');
+        }
+        if (stateCode === 'ConditionalCheckFailed') continue; // el estado cambio: releer y decidir
+        throw err;
+      }
+    }
+    throw new ConflictError('CONCURRENT_UPDATE', 'the active case is being changed concurrently; retry the request');
+  }
+
   return {
     putCase,
     createCaseWithEventAtomic,
@@ -377,6 +468,8 @@ function createDynamoStore({ tableName, region, docClient: injectedDocClient } =
     putEvent,
     queryEvents,
     completeSubtaskAtomic,
+    getFocusState,
+    focusCaseAtomic,
   };
 }
 

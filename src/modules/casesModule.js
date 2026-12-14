@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const { ok, fail, conflict, parseJsonBody, failParse, readCaseId } = require('../http');
 const { LIMITS, isValidId, isValidIdempotencyKey, getHeader } = require('../validation');
 const { ConflictError } = require('../errors');
+const { requestNowIso } = require('../clock');
 
 const VALID_STATUSES = ['open', 'resolved'];
 
@@ -52,7 +53,7 @@ async function create(event, store, ctx) {
 
     const userId = ctx.demoUserId;
     const caseId = idempotencyKey ? caseIdFromIdempotencyKey(userId, idempotencyKey) : newRandomCaseId();
-    const now = new Date().toISOString();
+    const now = requestNowIso(ctx);
 
     const caseItem = {
       caseId,
@@ -169,7 +170,7 @@ async function update(event, store, ctx) {
     if (!body.ok) return body.response;
     const { status, subtaskId } = body;
 
-    const now = new Date().toISOString();
+    const now = requestNowIso(ctx);
 
     if (subtaskId !== undefined) {
       const eventItem = {

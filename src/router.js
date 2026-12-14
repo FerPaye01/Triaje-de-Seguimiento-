@@ -1,6 +1,6 @@
 const { ok, notFound, fail } = require('./http');
 const casesModule = require('./modules/casesModule');
-const eventsModule = require('./modules/eventsModule');
+const focusModule = require('./modules/focusModule');
 const analyticsModule = require('./modules/analyticsModule');
 const triageModule = require('./modules/triageModule');
 const recommendationModule = require('./modules/recommendationModule');
@@ -28,7 +28,7 @@ function getMethod(event) {
 function createRouter(modules = {}) {
   const resolved = {
     cases: modules.cases || casesModule,
-    events: modules.events || eventsModule,
+    focus: modules.focus || focusModule,
     analytics: modules.analytics || analyticsModule,
     triage: modules.triage || triageModule,
     recommendation: modules.recommendation || recommendationModule,
@@ -72,10 +72,12 @@ function createRouter(modules = {}) {
       handler: (event, store, ctx) => resolved.triage.triage(event, store, ctx),
     },
     {
+      // Unico punto de entrada de context_switch. POST /events se retiro: los clientes ya no
+      // escriben eventos; el backend los genera (case_created, subtask_completed, context_switch).
       method: 'POST',
-      regex: /^\/events$/,
-      paramNames: [],
-      handler: (event, store, ctx) => resolved.events.ingest(event, store, ctx),
+      regex: /^\/cases\/([^/]+)\/focus$/,
+      paramNames: ['caseId'],
+      handler: (event, store, ctx) => resolved.focus.focus(event, store, ctx),
     },
     {
       method: 'GET',

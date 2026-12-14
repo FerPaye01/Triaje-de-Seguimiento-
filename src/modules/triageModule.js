@@ -1,5 +1,6 @@
 const { ok, fail, readCaseId } = require('../http');
 const { LIMITS } = require('../validation');
+const { requestNowIso } = require('../clock');
 const { createBedrockClient, invokeTriage } = require('../bedrock');
 
 async function triage(event, store, ctx) {
@@ -36,7 +37,7 @@ async function triage(event, store, ctx) {
     // Escritura condicional: solo se guarda si el caso aun no tiene triaje. Si otra solicitud
     // concurrente gano, se devuelve SU resultado para que ambos clientes vean lo mismo y no se
     // sobrescriban subtareas que ya pudieron completarse.
-    const saved = await store.saveTriageResult(ctx.demoUserId, caseId, triageResult, new Date().toISOString());
+    const saved = await store.saveTriageResult(ctx.demoUserId, caseId, triageResult, requestNowIso(ctx));
     if (!saved.found) {
       return fail(404, 'NOT_FOUND', 'case not found');
     }

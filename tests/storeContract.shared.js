@@ -206,6 +206,89 @@ function runStoreContract(test, label, makeStore) {
     assert.equal(updated.updatedAt, '2026-12-14T11:00:00.000Z');
   });
 
+  t('focusCaseAtomic: primer foco, re-foco y cambio real', async () => {
+    const store = await makeStore();
+    const userId = uniqueUser('focus');
+    await store.putCase(caseFixture(userId, 'case-f1'));
+    await store.putCase(caseFixture(userId, 'case-f2'));
+
+    const first = await store.focusCaseAtomic(userId, 'case-f1', { now: '2026-12-14T10:00:00.000Z', eventId: 'evt-switch-f1' });
+    assert.equal(first.switched, true);
+    assert.equal(first.event.occurredAt, '2026-12-14T10:00:00.000Z');
+    assert.equal(first.state.version, 1);
+
+    const same = await store.focusCaseAtomic(userId, 'case-f1', { now: '2026-12-14T10:01:00.000Z', eventId: 'evt-switch-f1b' });
+    assert.equal(same.switched, false);
+
+    const other = await store.focusCaseAtomic(userId, 'case-f2', { now: '2026-12-14T10:02:00.000Z', eventId: 'evt-switch-f2', sessionId: 'sess-x' });
+    assert.equal(other.switched, true);
+    assert.equal(other.state.version, 2);
+
+    const state = await store.getFocusState(userId);
+    assert.deepEqual(
+      { activeCaseId: state.activeCaseId, activeSince: state.activeSince, version: state.version },
+      { activeCaseId: 'case-f2', activeSince: '2026-12-14T10:02:00.000Z', version: 2 }
+    );
+    const events = (await store.queryEvents(userId)).filter((e) => e.eventType === 'context_switch');
+    assert.deepEqual(events.map((e) => e.eventId).sort(), ['evt-switch-f1', 'evt-switch-f2']);
+    assert.equal(events.find((e) => e.eventId === 'evt-switch-f2').sessionId, 'sess-x');
+    assert.equal((await store.queryCases(userId)).length, 2, 'el estado de foco no aparece como caso');
+  });
+
+  t('focusCaseAtomic: caso inexistente => found false y estado intacto', async () => {
+    const store = await makeStore();
+    const userId = uniqueUser('focus-missing');
+    const res = await store.focusCaseAtomic(userId, 'case-none', { now: '2026-12-14T10:00:00.000Z', eventId: 'evt-switch-n' });
+    assert.equal(res.found, false);
+    assert.equal(await store.getFocusState(userId), null);
+    assert.equal((await store.queryEvents(userId)).length, 0);
+  });
+
+  t('focusCaseAtomic: occurredAt nunca anterior al cambio previo (relojes desfasados)', async () => {
+    const store = await makeStore();
+    const userId = uniqueUser('focus-clock');
+    await store.putCase(caseFixture(userId, 'case-k1'));
+    await store.putCase(caseFixture(userId, 'case-k2'));
+    await store.focusCaseAtomic(userId, 'case-k1', { now: '2026-12-14T10:00:00.000Z', eventId: 'evt-switch-k1' });
+    const late = await store.focusCaseAtomic(userId, 'case-k2', { now: '2026-12-14T09:59:00.000Z', eventId: 'evt-switch-k2' });
+    assert.equal(late.event.occurredAt, '2026-12-14T10:00:00.001Z');
+  });
+
+  t('focusCaseAtomic: eventId ya usado => ConflictError y estado intacto', async () => {
+    const store = await makeStore();
+    const userId = uniqueUser('focus-collision');
+    await store.putCase(caseFixture(userId, 'case-x1'));
+    await store.putEvent({ eventId: 'evt-switch-dup', eventType: 'subtask_completed', userId, caseId: 'case-x1', occurredAt: '2026-12-14T09:00:00.000Z' });
+    await assert.rejects(
+      () => store.focusCaseAtomic(userId, 'case-x1', { now: '2026-12-14T10:00:00.000Z', eventId: 'evt-switch-dup' }),
+      (err) => err instanceof ConflictError && err.reason === 'EVENT_ID_COLLISION'
+    );
+    assert.equal(await store.getFocusState(userId), null);
+  });
+
+  t('createCaseWithEventAtomic: el caso creado pasa a ser el activo sin context_switch', async () => {
+    const store = await makeStore();
+    const userId = uniqueUser('create-focus');
+    await store.putCase(caseFixture(userId, 'case-p1'));
+    await store.focusCaseAtomic(userId, 'case-p1', { now: '2026-12-14T10:00:00.000Z', eventId: 'evt-switch-p1' });
+
+    const c = caseFixture(userId, 'case-p2', { subtasks: [] });
+    const ev = { eventId: 'evt-case-p2-created', eventType: 'case_created', userId, caseId: 'case-p2', occurredAt: '2026-12-14T10:05:00.000Z', sessionId: null };
+    await store.createCaseWithEventAtomic(c, ev);
+
+    const state = await store.getFocusState(userId);
+    assert.equal(state.activeCaseId, 'case-p2');
+    assert.equal(state.activeSince, '2026-12-14T10:05:00.000Z');
+    assert.equal(state.version, 2);
+    const types = (await store.queryEvents(userId)).map((e) => e.eventType).sort();
+    assert.deepEqual(types, ['case_created', 'context_switch']);
+
+    // Repetir la creacion (caso ya existente) no toca el estado.
+    await store.focusCaseAtomic(userId, 'case-p1', { now: '2026-12-14T10:06:00.000Z', eventId: 'evt-switch-p1b' });
+    await store.createCaseWithEventAtomic(c, ev);
+    assert.equal((await store.getFocusState(userId)).activeCaseId, 'case-p1');
+  });
+
   t('putEvent: idempotente por eventId', async () => {
     const store = await makeStore();
     const userId = uniqueUser('put');
