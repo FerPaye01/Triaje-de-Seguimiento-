@@ -22,6 +22,17 @@ function extractTextFromConverseResponse(response) {
   return textBlock?.text || null;
 }
 
+// Una respuesta cortada (max_tokens), filtrada o con otro motivo de parada no es un JSON confiable:
+// se rechaza con un mensaje claro antes de intentar parsearla. Si el campo no viene, se acepta.
+const ACCEPTED_STOP_REASONS = new Set(['end_turn', 'stop_sequence']);
+
+function assertCompleteResponse(response) {
+  const stopReason = response.stopReason;
+  if (stopReason && !ACCEPTED_STOP_REASONS.has(stopReason)) {
+    throw new Error(`Unexpected stopReason: ${stopReason}`);
+  }
+}
+
 async function invokeTriage(client, modelId, note) {
   const prompt = `Eres un asistente de triaje para casos operativos. Analiza la siguiente nota operativa y devuelve:
 1. Prioridad (High, Medium, Low) basada en la urgencia.
@@ -55,6 +66,7 @@ Devuelve un JSON estricto con esta estructura exacta:
 
   try {
     const response = await client.send(command);
+    assertCompleteResponse(response);
     const content = extractTextFromConverseResponse(response);
 
     if (!content) {
@@ -124,6 +136,7 @@ Devuelve un JSON estricto con esta estructura exacta:
 
   try {
     const response = await client.send(command);
+    assertCompleteResponse(response);
     const content = extractTextFromConverseResponse(response);
 
     if (!content) {
