@@ -1,43 +1,48 @@
 ﻿# Event Contract — Telemetría (Persona 3)
 
-> Contrato de eventos de actividad. Lo acuerdan P3 (define) y P1 (emite case_created y subtask_completed desde backend). P4 emite solo context_switch desde el frontend.
-> Timestamps en UTC ISO 8601. `userId = "demo-user-001"`.
+> Contrato de eventos de actividad. **Todos los eventos los genera el backend**; ningún cliente escribe eventos.
+> Timestamps en UTC ISO 8601, fijados por el servidor. `userId = "demo-user-001"`.
+> Historial: hasta la etapa 2 de endurecimiento el frontend enviaba `context_switch` a `POST /events` con `eventId` y `occurredAt` propios. Esa ruta se retiró; ver `docs/decisions/ADR-001-eventos-generados-por-backend.md`.
 
 ## Tipos de evento (MVP: 3 tipos)
 
-| eventType | caseId | occurredAt | eventId | userId | sessionId | Emitido por |
-|---|---|---|---|---|---|---|
-| `case_created` | obligatorio | obligatorio | obligatorio | obligatorio | opcional | **Backend** (casesModule) al crear el caso |
-| `context_switch` | obligatorio (caso destino) | obligatorio | obligatorio | obligatorio | opcional | **Frontend** al cambiar de caso activo |
-| `subtask_completed` | obligatorio | obligatorio | obligatorio | obligatorio | opcional | **Backend** (casesModule) al confirmar `done: true` en el PATCH |
+| eventType | Lo genera | Cuándo | eventId |
+|---|---|---|---|
+| `case_created` | `casesModule` | `POST /cases` crea el caso (misma transacción que el caso) | `evt-<caseId>-created` |
+| `subtask_completed` | `casesModule` | `PATCH /cases/{caseId}` marca `done: true` (misma transacción que la subtarea) | `evt-<caseId>-<subtaskId>` |
+| `context_switch` | `focusModule` | `POST /cases/{caseId}/focus` y el caso enfocado es distinto del caso activo | `evt-switch-<uuid>` |
+
+Campos de todo evento: `eventId`, `eventType`, `userId`, `caseId`, `occurredAt`, `sessionId` (opcional, `null` si no se informa).
 
 > `pause_detected` quedó DESCARTADO del MVP. No se detecta inactividad ni pausas.
 
+## Caso activo y `context_switch`
+
+- El backend guarda por usuario el **caso activo** (item `PK=USER#<userId>`, `SK=STATE#focus`, con `activeCaseId`, `activeSince`, `version`).
+- `context_switch` se registra **solo cuando cambia el caso activo**. Re-abrir el caso activo (reintento, recarga, segunda pestaña) no genera evento.
+- Crear un caso lo deja como caso activo **sin** `context_switch` (`case_created` ya registra ese momento y no cuenta como cambio de contexto, Req 5.2). Volver después al caso anterior sí es un cambio.
+- El caso activo es **por usuario, no por pestaña**: si dos pestañas alternan entre A y B, cada alternancia es un cambio real y se registra.
+- `occurredAt` = hora del servidor, pero nunca anterior ni igual al cambio previo del usuario (`activeSince + 1 ms` si el reloj va atrasado). Así el orden por `occurredAt` coincide con el orden de confirmación aunque dos instancias Lambda tengan relojes desfasados, y el caso activo coincide siempre con el `context_switch` más reciente.
+- Concurrencia: lectura consistente del estado + transacción con `ConditionCheck` del caso, `Put` del estado condicionado a la `version` leída y `Put` del evento con `attribute_not_exists(SK)`. Si otra solicitud cambió el estado entretanto, se relee y se decide de nuevo (máx. 3 intentos; después `409`).
+- El frontend serializa sus focos por pestaña (`frontend/src/services/focusQueue.ts`) para que dos clics rápidos lleguen en el orden en que se hicieron.
+
 ## Reglas
 
-- **Quién emite qué:** el frontend SOLO envía `context_switch` a `POST /events`. El backend genera `case_created` (al crear el caso) y `subtask_completed` (en el PATCH que marca `done: true`) en la misma operación lógica, usando el `store` compartido. Esto garantiza que una subtarea nunca quede completada sin su evento registrado.
-- **El frontend NO debe** enviar `case_created` ni `subtask_completed` (evita doble conteo).
-- **eventId:** idempotente. Para `subtask_completed` el backend lo genera de forma determinista (p.ej. derivado de `caseId` + `subtaskId`), de modo que marcar dos veces la misma subtarea no crea dos eventos.
-- **De-duplicación:** DynamoDB con `ConditionExpression attribute_not_exists(SK)` sobre el SK `EVENT#<eventId>`. La unicidad depende EXCLUSIVAMENTE de `eventId` (no de `occurredAt`).
+- **Nadie fuera del backend escribe eventos.** No existe ruta de escritura de eventos.
+- **De-duplicación:** DynamoDB con `ConditionExpression attribute_not_exists(SK)` sobre el SK `EVENT#<eventId>`. `case_created` y `subtask_completed` tienen `eventId` determinista: repetir la operación no crea un segundo evento. `context_switch` no necesita `eventId` determinista porque el estado de foco ya impide registrar dos veces el mismo cambio.
 - **Orden cronológico:** NO lo garantiza el SK. Se resuelve EN MEMORIA ordenando por `occurredAt` asc (desempate `eventId`) tras la lectura.
-- **Validación:** `eventId`, `eventType`, `userId`, `occurredAt` siempre obligatorios; `caseId` obligatorio en los tres tipos del MVP. Falta de campo → 400 `VALIDATION_ERROR`.
-- **El frontend emite, el backend procesa.** El frontend no agrega ni calcula indicadores.
+- **El backend procesa y agrega.** El frontend no calcula indicadores en modo real (en modo demo el mock reproduce las mismas reglas).
 
 ## Ejemplos
 
-`context_switch` (frontend):
+`context_switch` (generado por `POST /cases/case-0b55/focus`):
 ```json
-{ "eventId": "evt-7c1a", "eventType": "context_switch", "userId": "demo-user-001", "caseId": "case-0b55", "occurredAt": "2026-12-13T20:16:00Z" }
+{ "eventId": "evt-switch-4f6c1d2e-8a8b-4f7e-9c51-3e7d2a1b0c9f", "eventType": "context_switch", "userId": "demo-user-001", "caseId": "case-0b55", "sessionId": "sess-1a2b3c4d", "occurredAt": "2026-12-13T20:16:00.000Z" }
 ```
 
-`subtask_completed` (emitido por el backend en el PATCH, eventId determinista):
+`subtask_completed` (generado en el PATCH, eventId determinista):
 ```json
-{ "eventId": "evt-9d2f", "eventType": "subtask_completed", "userId": "demo-user-001", "caseId": "case-0a12", "sessionId": "sess-01", "occurredAt": "2026-12-13T20:15:30Z" }
-```
-
-Evento inválido (falta `caseId`) → respuesta de error:
-```json
-{ "error": { "code": "VALIDATION_ERROR", "message": "caseId is required for context_switch", "field": "caseId" } }
+{ "eventId": "evt-case-0a12-st-1", "eventType": "subtask_completed", "userId": "demo-user-001", "caseId": "case-0a12", "sessionId": null, "occurredAt": "2026-12-13T20:15:30.000Z" }
 ```
 
 ## Reglas de analítica que dependen de estos eventos
@@ -45,3 +50,5 @@ Evento inválido (falta `caseId`) → respuesta de error:
 - **Dispersión (contextSwitches):** solo `context_switch`. Más de 3 `caseId` distintos en ventana deslizante de 20 min.
 - **Índice de Enfoque:** `subtask_completed` consecutivos del mismo `caseId`, sin `context_switch` intermedio. Orden: `occurredAt` asc, desempate `eventId`.
 - **Gráfico horario:** todos los eventos, agrupados por hora local `America/Bogota`.
+
+Efecto de generar `context_switch` en el backend sobre estas reglas: los re-enfoques del mismo caso ya no producen eventos. Para la dispersión no cambia el conjunto de casos distintos de ninguna ventana, solo elimina ventanas que empezaban en un re-enfoque. Para el índice de enfoque, un re-enfoque del mismo caso ya no corta un bloque. En ambos casos el resultado se acerca más a la definición ("cambio de caso activo").

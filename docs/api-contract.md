@@ -2,7 +2,7 @@
 
 > API Gateway HTTP API → una sola Lambda `api` (monolito ligero, router interno).
 > Envoltura: éxito `{ "data": ... }` · error `{ "error": { "code", "message", "field"? } }`.
-> Códigos: 201 creación · 200 éxito · 400 validación · 404 no encontrado · 429 throttling · 500 error interno · 502 error de IA.
+> Códigos: 201 creación · 200 éxito · 400 validación · 404 no encontrado · 409 conflicto · 413 body demasiado grande · 429 throttling · 500 error interno · 502 error de IA.
 
 ## Rutas
 
@@ -13,7 +13,7 @@
 | GET | `/cases/{caseId}` | casesModule (P1) | Detalle del caso |
 | PATCH | `/cases/{caseId}` | casesModule (P1) | Actualizar status / subtarea; emite `subtask_completed` interno al marcar done |
 | POST | `/cases/{caseId}/triage` | triageModule (P2) | Triaje (reutiliza si ya existe) |
-| POST | `/events` | eventsModule (P3) | Registrar `context_switch` (frontend) |
+| POST | `/cases/{caseId}/focus` | focusModule | Informar que el usuario abrió un caso; el backend registra `context_switch` si cambia el caso activo |
 | GET | `/health` | router | `{ "data": { "ok": true } }` |
 | GET | `/analytics` | analyticsModule (P3) | Indicadores bajo demanda |
 | POST | `/recommendations` | recommendationModule (P2) | Exactamente 3 recomendaciones |
@@ -39,13 +39,17 @@ Request: `{ "status": "resolved" }` o `{ "subtaskId": "st-1", "done": true }`
 Sin body. Si ya hay `triageResult`, lo devuelve sin invocar Bedrock.
 `200` → `{ "data": { priority, subtasks, customerUpdateDraft } }` · `502` `AI_ERROR` si la salida de Bedrock es inválida.
 
-### POST /events
-Desde el frontend solo se envía `context_switch`. Idempotente por `eventId`. Ver `event-contract.md`.
-Request: `{ eventId, eventType, userId, caseId, sessionId?, occurredAt }` (`occurredAt` ISO 8601 UTC con `Z`).
-`200` → `{ "data": { "accepted": true, "duplicate": false } }` (reenvío del mismo `eventId` → `duplicate: true`, sin segundo registro)
-· `400` `VALIDATION_ERROR` con `field` (campo faltante o inválido, `userId` distinto del demo user, `eventType` desconocido)
-· `404` `NOT_FOUND` si `caseId` no existe.
-**Nota:** por diseño (design.md, POST /events) el endpoint también acepta técnicamente `case_created` y `subtask_completed`, aunque solo los emite el backend. Ver riesgo R-EV en `aws-audit.md`.
+### POST /cases/{caseId}/focus
+El frontend lo llama cada vez que el usuario abre un caso. El cliente **no** envía eventos: el backend compara `caseId` con el caso activo guardado para el usuario y, solo si es distinto, registra un `context_switch` con `eventId` y `occurredAt` generados en el servidor. Decisión y análisis: `docs/decisions/ADR-001-eventos-generados-por-backend.md`.
+Request: body opcional `{ "sessionId": "sess-1a2b3c4d" }` (metadato del evento; `[A-Za-z0-9_-]`, máx. 100). Cualquier otro campo se ignora.
+`200` → `{ "data": { "activeCaseId": "case-…", "activeSince": "2026-12-14T15:00:00.000Z", "switched": true } }`
+- `switched: true`: hubo cambio real de caso activo y se registró `context_switch`.
+- `switched: false`: el caso ya era el activo (reintento, recarga, segunda pestaña); no se escribe nada. Por eso la operación es idempotente sin clave de idempotencia.
+
+Errores: `400` `VALIDATION_ERROR` (`field: "caseId"` con formato inválido o URI mal codificada; `field: "sessionId"`; JSON inválido) · `413` `PAYLOAD_TOO_LARGE` · `404` `NOT_FOUND` si el caso no existe · `409` `CONFLICT` si el caso activo cambia repetidamente durante la operación (reintentable).
+
+### POST /events (retirado)
+Retirado en la etapa 2 de endurecimiento: los clientes ya no escriben eventos y la ruta responde `404`. Los tres tipos los genera el backend (`case_created` en `POST /cases`, `subtask_completed` en `PATCH /cases/{caseId}`, `context_switch` en `POST /cases/{caseId}/focus`). Esto cierra el riesgo R-EV de `aws-audit.md` (eventos falsificados y `occurredAt` arbitrario).
 
 ### GET /analytics
 `200` → `{ "data": { Analytics_Indicators } }` con `contextSwitches`, `focusIndex`, `resolvedVsStalled`, `hourlyChart`, `bottlenecks` (aditivo) y `displayTimezone` (ver `data-contracts.md`).
@@ -60,6 +64,8 @@ Sin body. Usa Numeric_Summary (solo números).
 |---|---|---|
 | `VALIDATION_ERROR` | 400 | Entrada inválida |
 | `NOT_FOUND` | 404 | `caseId` inexistente |
+| `CONFLICT` | 409 | Colisión de idempotencia o escritura concurrente que no se pudo resolver; ver cada ruta |
+| `PAYLOAD_TOO_LARGE` | 413 | Body mayor de 16 KB |
 | `INTERNAL_ERROR` | 500 | Fallo no previsto del backend (p. ej. respuesta interna de analytics inválida en `/recommendations`); mensaje genérico, sin llamar a Bedrock |
 | `TOO_MANY_REQUESTS` | 429 | Throttling de la API pública (rate/burst de la stage de API Gateway); protege presupuesto y evita invocaciones innecesarias a Bedrock. **La respuesta la genera API Gateway, no la Lambda**, así que su body no usa la envoltura `{ error }`; el frontend la identifica por el status 429 |
 | `AI_ERROR` | 502 | Salida de Bedrock vacía, truncada o filtrada (`stopReason` distinto de `end_turn`/`stop_sequence`) o no parseable / enum inválido / recomendaciones ≠ 3 |

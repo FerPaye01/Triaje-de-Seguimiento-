@@ -35,7 +35,11 @@
 
 ## Activity_Event (ver `event-contract.md`)
 
-Tres tipos: `case_created` (produce BACKEND al crear caso), `subtask_completed` (produce BACKEND en el PATCH que marca done), `context_switch` (produce FRONTEND). Consume P3 (eventsModule / analyticsModule).
+Tres tipos, todos producidos por el BACKEND: `case_created` (al crear caso), `subtask_completed` (en el PATCH que marca done) y `context_switch` (en `POST /cases/{caseId}/focus`, solo si cambia el caso activo). Consume `analyticsModule`. Hasta la etapa 2 de endurecimiento `context_switch` lo producía el frontend vía `POST /events` (retirado; ver ADR-001).
+
+## FocusState (estado interno del backend, no expuesto como recurso)
+
+Item `PK=USER#<userId>`, `SK=STATE#focus`: `{ userId, activeCaseId, activeSince, version }`. Lo escriben `POST /cases` (el caso creado pasa a ser el activo) y `POST /cases/{caseId}/focus`. `POST /cases/{caseId}/focus` devuelve `{ activeCaseId, activeSince, switched }`.
 
 ## Triage_Result (produce P2 · consume P4, P1)
 

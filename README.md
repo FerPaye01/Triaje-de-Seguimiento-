@@ -2,7 +2,7 @@
 
 Aplicación serverless para el Hackathon Código Facilito AWS (diciembre 2026): registrar casos operativos, triarlos con IA (Amazon Bedrock, Nova 2 Lite), completar subtareas y ver analítica de la jornada con recomendaciones de IA.
 
-- **Backend** (raíz del repo): una Lambda monolito con router interno y módulos (`casesModule`, `triageModule`, `eventsModule`, `analyticsModule`, `recommendationModule`), DynamoDB On-Demand (tabla única PK/SK) y Bedrock vía API Converse.
+- **Backend** (raíz del repo): una Lambda monolito con router interno y módulos (`casesModule`, `triageModule`, `focusModule`, `analyticsModule`, `recommendationModule`), DynamoDB On-Demand (tabla única PK/SK) y Bedrock vía API Converse.
 - **Frontend** (`frontend/`): SPA React 19 + Vite 8 + Tailwind 4 (aporte de P4). Funciona en modo `mock` (backend simulado en el navegador) o `real` (llama a la API HTTP).
 
 ## Estado (candidata a despliegue)
@@ -65,7 +65,7 @@ src/
 └── modules/
     ├── casesModule.js      # Casos; emite case_created y subtask_completed (P1)
     ├── triageModule.js     # Triaje con Bedrock y reutilización (P2)
-    ├── eventsModule.js     # Ingesta idempotente de eventos (P3)
+    ├── focusModule.js      # Caso activo; genera context_switch solo ante un cambio real
     ├── analyticsModule.js  # Indicadores y presión operativa (P3)
     └── recommendationModule.js # 3 recomendaciones con IA (P2)
 dev-server.js               # Servidor HTTP local de desarrollo (sin AWS)
@@ -80,7 +80,7 @@ Contrato completo en [`docs/api-contract.md`](docs/api-contract.md).
 
 - `POST /cases` · `GET /cases` · `GET /cases/{caseId}` · `PATCH /cases/{caseId}`
 - `POST /cases/{caseId}/triage` - triaje con IA (se reutiliza si ya existe)
-- `POST /events` - eventos de actividad; el frontend solo envía `context_switch`
+- `POST /cases/{caseId}/focus` - el usuario abrió un caso; el backend registra `context_switch` si cambió el caso activo (los clientes no escriben eventos; `POST /events` se retiró)
 - `GET /analytics` - indicadores de la jornada y presión operativa (`bottlenecks`)
 - `POST /recommendations` - exactamente 3 recomendaciones de IA
 - `GET /health`
