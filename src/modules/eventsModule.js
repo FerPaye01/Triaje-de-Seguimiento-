@@ -1,10 +1,10 @@
-const { ok, fail, parseJsonBody } = require('../http');
+const { ok, fail, parseJsonBody, failParse } = require('../http');
 
 async function ingest(event, store, ctx) {
   try {
     const parsed = parseJsonBody(event);
     if (!parsed.ok) {
-      return fail(400, 'VALIDATION_ERROR', parsed.error);
+      return failParse(parsed);
     }
     const body = parsed.value;
     const { eventId, eventType, userId, caseId, sessionId, occurredAt } = body;

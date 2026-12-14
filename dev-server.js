@@ -44,11 +44,13 @@ const devTriageModule = {
       customerUpdateDraft:
         '[SIMULADO-DEV] Hemos recibido su caso y lo estamos revisando. Le daremos una actualizacion pronto.',
     };
-    await store.updateCase(ctx.demoUserId, caseId, {
-      triageResult, priority, subtasks: triageResult.subtasks,
-      updatedAt: new Date(ctx.now != null ? ctx.now : Date.now()).toISOString(),
-    });
-    return ok(triageResult);
+    // Misma escritura condicional que produccion: no sobrescribe un triaje existente.
+    const saved = await store.saveTriageResult(
+      ctx.demoUserId, caseId, triageResult,
+      new Date(ctx.now != null ? ctx.now : Date.now()).toISOString()
+    );
+    if (!saved.found) return fail(404, 'NOT_FOUND', 'case not found');
+    return ok(saved.saved ? triageResult : saved.caseItem.triageResult);
   },
 };
 
@@ -87,7 +89,8 @@ function ctxForRequest() {
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type,x-session-id',
+  'Access-Control-Allow-Headers': 'Content-Type,x-session-id,Idempotency-Key',
+  'Access-Control-Expose-Headers': 'Idempotent-Replayed',
 };
 
 const server = http.createServer((req, chunksRes) => {

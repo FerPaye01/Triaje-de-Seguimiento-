@@ -1,15 +1,15 @@
-const { ok, fail } = require('../http');
+const { ok, fail, readCaseId } = require('../http');
+const { LIMITS } = require('../validation');
 const { createBedrockClient, invokeTriage } = require('../bedrock');
 
 async function triage(event, store, ctx) {
   try {
-    const caseId = event?.pathParameters?.caseId;
-    if (!caseId) {
-      return fail(400, 'VALIDATION_ERROR', 'caseId is required');
-    }
+    const id = readCaseId(event);
+    if (!id.ok) return id.response;
+    const { caseId } = id;
 
-    // Verificar si ya existe triaje
-    const existingCase = await store.getCase(ctx.demoUserId, caseId);
+    // Lectura consistente: si otro triaje acaba de persistir, se reutiliza sin invocar Bedrock.
+    const existingCase = await store.getCase(ctx.demoUserId, caseId, { consistent: true });
     if (!existingCase) {
       return fail(404, 'NOT_FOUND', 'case not found');
     }
@@ -24,18 +24,25 @@ async function triage(event, store, ctx) {
       return fail(502, 'AI_ERROR', 'Bedrock model not configured');
     }
 
-    // Invocar Bedrock
+    // Defensa para casos creados antes del limite de longitud: no se envia una nota mayor al
+    // maximo actual al prompt de Bedrock (costo por tokens de entrada).
+    if (typeof existingCase.note !== 'string' || existingCase.note.length > LIMITS.NOTE_MAX_CHARS) {
+      return fail(400, 'VALIDATION_ERROR', `case note exceeds ${LIMITS.NOTE_MAX_CHARS} characters and cannot be triaged`, 'note');
+    }
+
     const client = createBedrockClient(ctx.awsRegion);
     const triageResult = await invokeTriage(client, ctx.bedrockModelId, existingCase.note);
 
-    // Persistir el resultado en el caso
-    await store.updateCase(ctx.demoUserId, caseId, {
-      triageResult,
-      priority: triageResult.priority,
-      subtasks: triageResult.subtasks,
-      updatedAt: new Date().toISOString(),
-    });
-
+    // Escritura condicional: solo se guarda si el caso aun no tiene triaje. Si otra solicitud
+    // concurrente gano, se devuelve SU resultado para que ambos clientes vean lo mismo y no se
+    // sobrescriban subtareas que ya pudieron completarse.
+    const saved = await store.saveTriageResult(ctx.demoUserId, caseId, triageResult, new Date().toISOString());
+    if (!saved.found) {
+      return fail(404, 'NOT_FOUND', 'case not found');
+    }
+    if (!saved.saved) {
+      return ok(saved.caseItem.triageResult);
+    }
     return ok(triageResult);
   } catch (err) {
     console.error('triageModule.triage error:', err);

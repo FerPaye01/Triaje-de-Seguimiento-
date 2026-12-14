@@ -144,7 +144,8 @@ Resources:
       CorsConfiguration:
         AllowOrigins: ['*']
         AllowMethods: ['GET', 'POST', 'PATCH', 'OPTIONS']
-        AllowHeaders: ['Content-Type', 'x-session-id']
+        AllowHeaders: ['Content-Type', 'x-session-id', 'Idempotency-Key']
+        ExposeHeaders: ['Idempotent-Replayed']
         MaxAge: 3600
 
   # Integración Lambda

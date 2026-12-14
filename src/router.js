@@ -105,9 +105,16 @@ function createRouter(modules = {}) {
       if (!match) continue;
 
       const pathParameters = { ...(event?.pathParameters || {}) };
-      route.paramNames.forEach((name, idx) => {
-        pathParameters[name] = decodeURIComponent(match[idx + 1]);
-      });
+      try {
+        route.paramNames.forEach((name, idx) => {
+          pathParameters[name] = decodeURIComponent(match[idx + 1]);
+        });
+      } catch (err) {
+        if (err instanceof URIError) {
+          return fail(400, 'VALIDATION_ERROR', 'malformed path parameter');
+        }
+        throw err;
+      }
 
       const enrichedEvent = {
         ...event,

@@ -1,7 +1,13 @@
+const { ConflictError } = require('../errors');
+
 function clone(obj) {
   return obj === undefined ? undefined : JSON.parse(JSON.stringify(obj));
 }
 
+// Store en memoria para pruebas y dev-server. Debe reproducir la SEMANTICA de dynamoStore
+// (condiciones, todo-o-nada, resultados y errores), no solo su forma: las pruebas que corren
+// contra este store no deben afirmar garantias que DynamoDB no da. Las dos implementaciones se
+// verifican con la misma suite (tests/storeContract.*.test.js).
 function createMemoryStore(seed = {}) {
   const cases = new Map();
   const events = new Map();
@@ -22,25 +28,34 @@ function createMemoryStore(seed = {}) {
     failNextTransactionError = err;
   }
 
+  function takeArmedFailure() {
+    if (!failNextTransactionError) return null;
+    const err = failNextTransactionError;
+    failNextTransactionError = null;
+    return err;
+  }
+
   async function putCase(caseItem) {
     const copy = clone(caseItem);
     cases.set(`${copy.userId}#${copy.caseId}`, copy);
     return clone(copy);
   }
 
-  // Crea Case + evento case_created de forma todo-o-nada (espejo de la transaccion DynamoDB).
-  // Si setFailNextTransaction esta armado, no aplica NINGUNA escritura (simula fallo atomico).
+  // Espejo de la transaccion DynamoDB: si el Case ya existe no escribe nada y devuelve el existente.
   async function createCaseWithEventAtomic(caseItem, eventItem) {
-    if (failNextTransactionError) {
-      const err = failNextTransactionError;
-      failNextTransactionError = null;
-      throw err;
+    const armed = takeArmedFailure();
+    if (armed) throw armed;
+    const caseKey = `${caseItem.userId}#${caseItem.caseId}`;
+    const eventKey = `${eventItem.userId}#${eventItem.eventId}`;
+    if (cases.has(caseKey)) {
+      return { created: false, caseItem: clone(cases.get(caseKey)) };
     }
-    const caseCopy = clone(caseItem);
-    const eventCopy = clone(eventItem);
-    cases.set(`${caseCopy.userId}#${caseCopy.caseId}`, caseCopy);
-    events.set(`${eventCopy.userId}#${eventCopy.eventId}`, eventCopy);
-    return clone(caseCopy);
+    if (events.has(eventKey)) {
+      throw new ConflictError('EVENT_ID_COLLISION', 'the creation event already exists without its case');
+    }
+    cases.set(caseKey, clone(caseItem));
+    events.set(eventKey, clone(eventItem));
+    return { created: true, caseItem: clone(caseItem) };
   }
 
   async function getCase(userId, caseId) {
@@ -75,6 +90,25 @@ function createMemoryStore(seed = {}) {
     return clone(updated);
   }
 
+  // Espejo de la escritura condicional: solo guarda si el caso no tiene triageResult.
+  async function saveTriageResult(userId, caseId, triageResult, updatedAt) {
+    const key = `${userId}#${caseId}`;
+    const existing = cases.get(key);
+    if (!existing) return { found: false };
+    if (existing.triageResult !== undefined && existing.triageResult !== null) {
+      return { found: true, saved: false, caseItem: clone(existing) };
+    }
+    const updated = {
+      ...clone(existing),
+      triageResult: clone(triageResult),
+      priority: triageResult.priority,
+      subtasks: clone(triageResult.subtasks),
+      updatedAt,
+    };
+    cases.set(key, updated);
+    return { found: true, saved: true, caseItem: clone(updated) };
+  }
+
   async function putEvent(eventItem) {
     const key = `${eventItem.userId}#${eventItem.eventId}`;
     if (events.has(key)) {
@@ -95,7 +129,7 @@ function createMemoryStore(seed = {}) {
     return result;
   }
 
-  async function completeSubtaskAtomic(userId, caseId, subtaskId, eventItem, updatedAt) {
+  async function completeSubtaskAtomic(userId, caseId, subtaskId, eventItem, updatedAt, extraFields = {}) {
     const caseKey = `${userId}#${caseId}`;
     const existing = cases.get(caseKey);
     if (!existing) {
@@ -107,27 +141,26 @@ function createMemoryStore(seed = {}) {
     if (idx === -1) {
       return { found: true, subtaskFound: false };
     }
-
-    if (failNextTransactionError) {
-      const err = failNextTransactionError;
-      failNextTransactionError = null;
-      throw err;
+    if (subtasks[idx].done === true) {
+      return { found: true, subtaskFound: true, duplicate: true, caseItem: clone(existing) };
     }
+
+    const armed = takeArmedFailure();
+    if (armed) throw armed;
 
     const eventKey = `${userId}#${eventItem.eventId}`;
     if (events.has(eventKey)) {
-      return {
-        found: true,
-        subtaskFound: true,
-        duplicate: true,
-        caseItem: clone(existing),
-      };
+      // La subtarea NO esta completada y el evento ya existe: no se responde exito.
+      throw new ConflictError('EVENT_ID_COLLISION', 'an event with this id already exists but the subtask is not completed');
     }
 
-    // All-or-nothing in-memory commit
+    // Commit todo-o-nada en memoria
     const nextCase = clone(existing);
     nextCase.subtasks[idx].done = true;
     nextCase.updatedAt = updatedAt;
+    for (const [k, v] of Object.entries(extraFields)) {
+      if (v !== undefined) nextCase[k] = clone(v);
+    }
 
     cases.set(caseKey, nextCase);
     events.set(eventKey, clone(eventItem));
@@ -146,6 +179,7 @@ function createMemoryStore(seed = {}) {
     getCase,
     queryCases,
     updateCase,
+    saveTriageResult,
     putEvent,
     queryEvents,
     completeSubtaskAtomic,
