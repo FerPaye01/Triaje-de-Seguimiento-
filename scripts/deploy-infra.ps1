@@ -1,6 +1,9 @@
 param(
   [string]$Region = "us-east-2",
   [string]$StackName = "triaje-api-stack",
+  # Solo se soporta Nova 2 Lite: el IAM del template concede InvokeModel unicamente sobre ese modelo.
+  # Otro modelo exige ampliar el IAM (y revisar src/bedrock.js); por eso la lista es cerrada.
+  [ValidateSet("us.amazon.nova-2-lite-v1:0", "amazon.nova-2-lite-v1:0")]
   [string]$BedrockModelId = "us.amazon.nova-2-lite-v1:0"
 )
 
@@ -44,6 +47,10 @@ Parameters:
   BedrockModelId:
     Type: String
     Default: 'us.amazon.nova-2-lite-v1:0'
+    AllowedValues:
+      - 'us.amazon.nova-2-lite-v1:0'
+      - 'amazon.nova-2-lite-v1:0'
+    ConstraintDescription: 'Solo Nova 2 Lite; el IAM de este template solo permite ese modelo.'
     Description: ID del modelo o perfil de inferencia Bedrock a usar
 
 Resources:
@@ -101,6 +108,8 @@ Resources:
                   - bedrock:InvokeModel
                 Resource:
                   - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}'
+                  # Modelo base sin prefijo geografico; region comodin porque el perfil 'us.' enruta entre regiones.
+                  # Debe coincidir con los AllowedValues de BedrockModelId (lo verifica tests/deployInfraConsistency.test.js).
                   - 'arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0'
 
   # Función Lambda
