@@ -1,7 +1,25 @@
-const { BedrockRuntimeClient, InvokeModelCommand } = require('@aws-sdk/client-bedrock-runtime');
+const { BedrockRuntimeClient, ConverseCommand } = require('@aws-sdk/client-bedrock-runtime');
 
 function createBedrockClient(region) {
   return new BedrockRuntimeClient({ region });
+}
+
+function cleanJsonString(text) {
+  return text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+}
+
+function extractTextFromConverseResponse(response) {
+  const contentBlocks = response.output?.message?.content;
+  if (!Array.isArray(contentBlocks)) {
+    return null;
+  }
+  // Nova 2 Lite incluye un bloque reasoningContent antes del bloque text
+  const textBlock = contentBlocks.find((block) => typeof block.text === 'string');
+  return textBlock?.text || null;
 }
 
 async function invokeTriage(client, modelId, note) {
@@ -22,42 +40,29 @@ Devuelve un JSON estricto con esta estructura exacta:
   "customerUpdateDraft": "Texto del borrador..."
 }`;
 
-  const params = {
+  const command = new ConverseCommand({
     modelId,
-    contentType: 'application/json',
-    accept: 'application/json',
-    body: JSON.stringify({
-      anthropic_version: 'bedrock-2023-05-31',
-      max_tokens: 1000,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: prompt,
-            },
-          ],
-        },
-      ],
-    }),
-  };
+    messages: [
+      {
+        role: 'user',
+        content: [{ text: prompt }],
+      },
+    ],
+    inferenceConfig: {
+      maxTokens: 1000,
+    },
+  });
 
   try {
-    const command = new InvokeModelCommand(params);
     const response = await client.send(command);
-    const responseBody = JSON.parse(new TextDecoder().decode(response.body));
-    
-    // Extraer el contenido del asistente
-    const content = responseBody.content?.[0]?.text;
+    const content = extractTextFromConverseResponse(response);
+
     if (!content) {
       throw new Error('No content in Bedrock response');
     }
 
-    // Parsear el JSON del contenido
-    const result = JSON.parse(content.trim());
-    
-    // Validar estructura básica
+    const result = JSON.parse(cleanJsonString(content));
+
     if (!['High', 'Medium', 'Low'].includes(result.priority)) {
       throw new Error(`Invalid priority: ${result.priority}`);
     }
@@ -68,7 +73,6 @@ Devuelve un JSON estricto con esta estructura exacta:
       throw new Error('customerUpdateDraft is required and must be a string');
     }
 
-    // Asegurar que las subtareas tengan el formato correcto
     const formattedSubtasks = result.subtasks.map((subtask, index) => ({
       id: subtask.id || `st-${index + 1}`,
       text: subtask.text || subtask.description || '',
@@ -105,46 +109,35 @@ Devuelve un JSON estricto con esta estructura exacta:
   ]
 }`;
 
-  const params = {
+  const command = new ConverseCommand({
     modelId,
-    contentType: 'application/json',
-    accept: 'application/json',
-    body: JSON.stringify({
-      anthropic_version: 'bedrock-2023-05-31',
-      max_tokens: 1000,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: prompt,
-            },
-          ],
-        },
-      ],
-    }),
-  };
+    messages: [
+      {
+        role: 'user',
+        content: [{ text: prompt }],
+      },
+    ],
+    inferenceConfig: {
+      maxTokens: 1000,
+    },
+  });
 
   try {
-    const command = new InvokeModelCommand(params);
     const response = await client.send(command);
-    const responseBody = JSON.parse(new TextDecoder().decode(response.body));
-    
-    const content = responseBody.content?.[0]?.text;
+    const content = extractTextFromConverseResponse(response);
+
     if (!content) {
       throw new Error('No content in Bedrock response');
     }
 
-    const result = JSON.parse(content.trim());
-    
+    const result = JSON.parse(cleanJsonString(content));
+
     if (!Array.isArray(result.recommendations) || result.recommendations.length !== 3) {
       throw new Error(`Expected exactly 3 recommendations, got ${result.recommendations?.length || 0}`);
     }
 
-    // Validar que cada recomendación sea una string no vacía
     const validRecommendations = result.recommendations.filter(
-      rec => rec && typeof rec === 'string' && rec.trim().length > 0
+      (rec) => rec && typeof rec === 'string' && rec.trim().length > 0
     );
 
     if (validRecommendations.length !== 3) {

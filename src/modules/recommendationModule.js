@@ -15,7 +15,8 @@ async function generate(event, store, ctx) {
       return analyticsResult; // Propagar error
     }
 
-    const analyticsIndicators = analyticsResult.body.data;
+    const raw = analyticsResult.body;
+    const analyticsIndicators = (typeof raw === 'string' ? JSON.parse(raw) : raw).data;
     
     // Contar casos abiertos
     const cases = await store.queryCases(ctx.demoUserId);

@@ -12,7 +12,7 @@ const recommendationModule = require('../src/modules/recommendationModule');
 const { invokeTriage, invokeRecommendations } = require('../src/bedrock');
 const { getContext } = require('../src/config');
 
-const CTX = { ...getContext(), demoUserId: 'demo-user-001', bedrockModelId: 'anthropic.claude-3-5-sonnet-20241022-v2:0' };
+const CTX = { ...getContext(), demoUserId: 'demo-user-001', bedrockModelId: 'us.amazon.nova-2-lite-v1:0' };
 const CTX_NO_MODEL = { ...CTX, bedrockModelId: '' };
 
 function triageReq(caseId) {
@@ -20,12 +20,11 @@ function triageReq(caseId) {
 }
 const parse = (res) => ({ statusCode: res.statusCode, body: JSON.parse(res.body) });
 
-// client.send() simulado: devuelve un body Bedrock (formato Anthropic) con el texto dado. Sin red.
+// client.send() simulado: devuelve una respuesta Converse con el texto dado. Sin red.
 function fakeBedrockClient(assistantText) {
   return {
     async send() {
-      const payload = { content: [{ text: assistantText }] };
-      return { body: new TextEncoder().encode(JSON.stringify(payload)) };
+      return { output: { message: { role: 'assistant', content: [{ text: assistantText }] } } };
     },
   };
 }
@@ -95,12 +94,12 @@ test('invokeTriage: priority invalida => AI_ERROR', async () => {
   const client = fakeBedrockClient(JSON.stringify({
     priority: 'Urgent', subtasks: [{ id: 'st-1', text: 'x' }], customerUpdateDraft: 'd',
   }));
-  await assert.rejects(() => invokeTriage(client, 'model', 'nota'), /AI_ERROR/);
+  await assert.rejects(() => invokeTriage(client, 'model', 'nota'), /AI_ERROR: Invalid priority: Urgent/);
 });
 
 test('invokeTriage: JSON no parseable => AI_ERROR', async () => {
   const client = fakeBedrockClient('esto no es json');
-  await assert.rejects(() => invokeTriage(client, 'model', 'nota'), /AI_ERROR/);
+  await assert.rejects(() => invokeTriage(client, 'model', 'nota'), /AI_ERROR: .*JSON/);
 });
 
 test('invokeRecommendations: exactamente 3 => ok', async () => {
@@ -111,5 +110,5 @@ test('invokeRecommendations: exactamente 3 => ok', async () => {
 
 test('invokeRecommendations: distinto de 3 => AI_ERROR', async () => {
   const client = fakeBedrockClient(JSON.stringify({ recommendations: ['a', 'b'] }));
-  await assert.rejects(() => invokeRecommendations(client, 'model', {}), /AI_ERROR/);
+  await assert.rejects(() => invokeRecommendations(client, 'model', {}), /AI_ERROR: Expected exactly 3 recommendations, got 2/);
 });

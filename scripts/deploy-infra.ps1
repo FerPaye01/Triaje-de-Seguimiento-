@@ -1,7 +1,7 @@
 param(
   [string]$Region = "us-east-2",
   [string]$StackName = "triaje-api-stack",
-  [string]$BedrockModelId = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+  [string]$BedrockModelId = "us.amazon.nova-2-lite-v1:0"
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,31 +20,31 @@ try {
   exit 1
 }
 
-# Verificar si Bedrock está habilitado en la región
+# Verificar si el perfil de inferencia Bedrock está disponible en la región
 Write-Output "Verificando acceso a Bedrock en $Region..."
 try {
-  $models = aws bedrock list-foundation-models --region $Region --query "modelSummaries[?modelId=='$BedrockModelId'].modelId" --output text 2>$null
+  $models = aws bedrock list-inference-profiles --region $Region --query "inferenceProfileSummaries[?inferenceProfileId=='$BedrockModelId'].inferenceProfileId" --output text 2>$null
   if (-not $models) {
-    Write-Warning "El modelo '$BedrockModelId' no está listado como disponible en $Region."
-    Write-Warning "Verifica en AWS Console > Bedrock > Model access que el modelo está habilitado."
+    Write-Warning "El perfil de inferencia '$BedrockModelId' no está listado como disponible en $Region."
+    Write-Warning "Verifica en AWS Console > Bedrock que el modelo esté disponible."
     Write-Warning "Puedes cambiar el parámetro -BedrockModelId a uno disponible."
   } else {
-    Write-Output "✓ Modelo Bedrock disponible: $BedrockModelId"
+    Write-Output "✓ Perfil de inferencia Bedrock disponible: $BedrockModelId"
   }
 } catch {
-  Write-Warning "No se pudo verificar modelos Bedrock (puede requerir habilitación): $($_.Exception.Message)"
+  Write-Warning "No se pudo verificar perfiles de inferencia Bedrock: $($_.Exception.Message)"
 }
 
-# Crear CloudFormation template
-$template = @"
+# Crear CloudFormation template (here-string literal para evitar expansión de variables de PowerShell)
+$template = @'
 AWSTemplateFormatVersion: '2010-09-09'
 Description: 'Infraestructura para Triaje y Analítica Operativa - Lambda monolito'
 
 Parameters:
   BedrockModelId:
     Type: String
-    Default: '$BedrockModelId'
-    Description: ID del modelo Bedrock a usar
+    Default: 'us.amazon.nova-2-lite-v1:0'
+    Description: ID del modelo o perfil de inferencia Bedrock a usar
 
 Resources:
   # Tabla DynamoDB
@@ -95,12 +95,13 @@ Resources:
                   - dynamodb:GetItem
                   - dynamodb:Query
                   - dynamodb:UpdateItem
-                  - dynamodb:TransactWriteItems
                 Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/triage_app'
               - Effect: Allow
                 Action:
                   - bedrock:InvokeModel
-                Resource: !Sub 'arn:aws:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}'
+                Resource:
+                  - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}'
+                  - 'arn:aws:bedrock:*::foundation-model/amazon.nova-2-lite-v1:0'
 
   # Función Lambda
   TriageLambda:
@@ -109,7 +110,7 @@ Resources:
     Properties:
       FunctionName: triage-api
       Description: 'Monolito ligero para Triaje y Analítica Operativa'
-      Runtime: nodejs20.x
+      Runtime: nodejs22.x
       Handler: src/handler.handler
       MemorySize: 512
       Timeout: 30
@@ -118,7 +119,6 @@ Resources:
         Variables:
           TABLE_NAME: triage_app
           BEDROCK_MODEL_ID: !Ref BedrockModelId
-          AWS_REGION: !Ref AWS::Region
           STALLED_THRESHOLD_MINUTES: '20'
           DISPLAY_TIMEZONE: 'America/Bogota'
           DEMO_USER_ID: 'demo-user-001'
@@ -241,7 +241,7 @@ Outputs:
   DynamoDBTableName:
     Description: 'Nombre de la tabla DynamoDB'
     Value: !Ref TriageTable
-"@
+'@
 
 $templateFile = "$env:TEMP\triaje-cf-template-$(Get-Date -Format 'yyyyMMddHHmmss').yaml"
 $template | Out-File -FilePath $templateFile -Encoding UTF8
@@ -338,7 +338,7 @@ Remove-Item -Path $templateFile -Force
 
 Write-Output ""
 Write-Output "=== Próximos pasos ==="
-Write-Output "1. Verificar en AWS Console > Bedrock > Model access que el modelo '$BedrockModelId' está habilitado"
+Write-Output "1. Verificar en AWS Console > Bedrock que el modelo '$BedrockModelId' está disponible"
 Write-Output "2. Probar la API con:"
 Write-Output "   curl -X GET $($outputs | Where-Object {$_.OutputKey -eq 'ApiEndpoint'} | Select-Object -ExpandProperty Value)health"
 Write-Output "3. Documentar el endpoint para el frontend"
