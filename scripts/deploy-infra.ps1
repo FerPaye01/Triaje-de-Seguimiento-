@@ -7,35 +7,31 @@ param(
   [string]$BedrockModelId = "us.amazon.nova-2-lite-v1:0"
 )
 
+# Crea o actualiza el stack completo del backend (DynamoDB, IAM, Lambda, HTTP API) y el bucket S3
+# del codigo. Requisitos: AWS CLI v2 autenticada y Node.js 22.12+ (npm) en el PATH. Ver README.
+# Al ACTUALIZAR un stack existente, CloudFormation no vuelve a desplegar el codigo de la Lambda
+# (la clave S3 no cambia): despues ejecutar scripts/deploy-lambda.ps1.
+
 $ErrorActionPreference = "Stop"
-$env:Path += ";C:\Users\Jagt\AppData\Local\Programs\Amazon\AWSCLIV2"
+. (Join-Path $PSScriptRoot 'common.ps1')
 
 Write-Output "=== Despliegue de infraestructura Triaje API ==="
 Write-Output "Region: $Region"
 Write-Output "Stack: $StackName"
 Write-Output "Modelo Bedrock: $BedrockModelId"
 
-# Verificar que AWS CLI está configurado
-try {
-  aws sts get-caller-identity --region $Region --no-cli-pager | Out-Null
-} catch {
-  Write-Error "AWS CLI no está autenticado o configurado. Ejecuta 'aws configure' primero."
-  exit 1
-}
+$accountId = Assert-AwsIdentity -Region $Region
 
-# Verificar si el perfil de inferencia Bedrock está disponible en la región
+# Verificar si el perfil de inferencia Bedrock esta disponible en la region (solo lectura; no bloquea)
 Write-Output "Verificando acceso a Bedrock en $Region..."
-try {
-  $models = aws bedrock list-inference-profiles --region $Region --query "inferenceProfileSummaries[?inferenceProfileId=='$BedrockModelId'].inferenceProfileId" --output text 2>$null
-  if (-not $models) {
-    Write-Warning "El perfil de inferencia '$BedrockModelId' no está listado como disponible en $Region."
-    Write-Warning "Verifica en AWS Console > Bedrock que el modelo esté disponible."
-    Write-Warning "Puedes cambiar el parámetro -BedrockModelId a uno disponible."
-  } else {
-    Write-Output "✓ Perfil de inferencia Bedrock disponible: $BedrockModelId"
-  }
-} catch {
-  Write-Warning "No se pudo verificar perfiles de inferencia Bedrock: $($_.Exception.Message)"
+$profiles = Invoke-Aws -Arguments @('bedrock', 'list-inference-profiles', '--region', $Region, '--query', "inferenceProfileSummaries[?inferenceProfileId=='$BedrockModelId'].inferenceProfileId", '--output', 'text') -AllowFailure
+if ($profiles.ExitCode -ne 0) {
+  Write-Warning "No se pudo verificar perfiles de inferencia Bedrock: $($profiles.Error)"
+} elseif (-not $profiles.Output -or $profiles.Output -eq 'None') {
+  Write-Warning "El perfil de inferencia '$BedrockModelId' no esta listado como disponible en $Region."
+  Write-Warning "Verifica en AWS Console > Bedrock que el modelo este disponible."
+} else {
+  Write-Output "OK: perfil de inferencia Bedrock disponible: $BedrockModelId"
 }
 
 # Crear CloudFormation template (here-string literal para evitar expansión de variables de PowerShell)
@@ -257,102 +253,93 @@ Outputs:
     Value: !Ref TriageTable
 '@
 
-$templateFile = "$env:TEMP\triaje-cf-template-$(Get-Date -Format 'yyyyMMddHHmmss').yaml"
-$template | Out-File -FilePath $templateFile -Encoding UTF8
-
+$templateFile = Join-Path ([System.IO.Path]::GetTempPath()) "triaje-cf-template-$(Get-Date -Format 'yyyyMMddHHmmss').yaml"
+# UTF-8 sin BOM (el template contiene acentos); Out-File -Encoding UTF8 de PowerShell 5.1 escribe BOM.
+[System.IO.File]::WriteAllText($templateFile, $template, (New-Object System.Text.UTF8Encoding($false)))
 Write-Output "Template creado en: $templateFile"
 
-# Verificar si el stack existe
-$stackExists = $false
 try {
-  $stackInfo = aws cloudformation describe-stacks --stack-name $StackName --region $Region --query "Stacks[0].StackStatus" --output text 2>$null
-  if ($stackInfo) {
+  # Estado del stack: no existe / actualizable / no recuperable sin borrarlo
+  $stackExists = $false
+  $describe = Invoke-Aws -Arguments @('cloudformation', 'describe-stacks', '--stack-name', $StackName, '--region', $Region, '--query', 'Stacks[0].StackStatus', '--output', 'text') -AllowFailure
+  if ($describe.ExitCode -eq 0 -and $describe.Output) {
     $stackExists = $true
-    Write-Output "Stack '$StackName' existe (estado: $stackInfo)"
+    Write-Output "Stack '$StackName' existe (estado: $($describe.Output))"
+    if ($describe.Output -in @('ROLLBACK_COMPLETE', 'ROLLBACK_FAILED', 'DELETE_FAILED')) {
+      throw "El stack esta en $($describe.Output) y no se puede actualizar. Eliminarlo con scripts/cleanup-infra.ps1 (borra tambien la tabla) y volver a ejecutar este script."
+    }
+    if ($describe.Output -like '*_IN_PROGRESS') {
+      throw "El stack tiene una operacion en curso ($($describe.Output)). Esperar a que termine."
+    }
+  } elseif ($describe.ExitCode -ne 0 -and $describe.Error -notmatch 'does not exist') {
+    throw "No se pudo consultar el stack '$StackName':`n$($describe.Error)"
   }
-} catch {
-  # Stack no existe
+
+  # Primero se sube el codigo Lambda a S3 (el template lo referencia)
+  Write-Output "=== Empacando codigo Lambda ==="
+  $rootDir = Split-Path -Parent $PSScriptRoot
+  $zipPath = New-LambdaPackage -RootDir $rootDir
+
+  # Bucket S3 para codigo Lambda
+  $bucketName = "$accountId-lambda-code-$Region"
+  Write-Output "Usando bucket S3: $bucketName"
+  $head = Invoke-Aws -Arguments @('s3api', 'head-bucket', '--bucket', $bucketName, '--region', $Region) -AllowFailure
+  if ($head.ExitCode -eq 0) {
+    Write-Output "OK: bucket S3 existe"
+  } elseif ($head.Error -match '404|Not Found') {
+    Write-Output "Creando bucket S3..."
+    $createArgs = @('s3api', 'create-bucket', '--bucket', $bucketName, '--region', $Region)
+    # us-east-1 no admite LocationConstraint
+    if ($Region -ne 'us-east-1') { $createArgs += @('--create-bucket-configuration', "LocationConstraint=$Region") }
+    Invoke-Aws -Arguments $createArgs | Out-Null
+  } else {
+    throw "No se pudo comprobar el bucket '$bucketName' (puede pertenecer a otra cuenta o faltar permisos):`n$($head.Error)"
+  }
+
+  Write-Output "Subiendo codigo Lambda a S3..."
+  Invoke-Aws -Arguments @('s3', 'cp', $zipPath, "s3://$bucketName/triaje-api/lambda.zip", '--region', $Region, '--no-progress') | Out-Null
+
+  $stackArgs = @('--stack-name', $StackName, '--template-body', "file://$templateFile",
+    '--parameters', "ParameterKey=BedrockModelId,ParameterValue=$BedrockModelId",
+    '--capabilities', 'CAPABILITY_IAM', '--region', $Region, '--no-cli-pager')
+
+  if ($stackExists) {
+    Write-Output "Actualizando stack existente..."
+    $update = Invoke-Aws -Arguments (@('cloudformation', 'update-stack') + $stackArgs) -AllowFailure
+    if ($update.ExitCode -ne 0) {
+      if ($update.Error -match 'No updates are to be performed') {
+        Write-Output "El template no tiene cambios respecto al stack desplegado."
+      } else {
+        throw "update-stack fallo:`n$($update.Error)"
+      }
+    } else {
+      Write-Output "Esperando actualizacion del stack..."
+      $wait = Invoke-Aws -Arguments @('cloudformation', 'wait', 'stack-update-complete', '--stack-name', $StackName, '--region', $Region) -AllowFailure
+      if ($wait.ExitCode -ne 0) { throw "La actualizacion del stack no termino bien. Revisar eventos en CloudFormation.`n$($wait.Error)" }
+    }
+    Write-Output "AVISO: actualizar el stack no redespliega el codigo de la Lambda. Ejecutar: .\scripts\deploy-lambda.ps1 -Region $Region"
+  } else {
+    Write-Output "Creando nuevo stack..."
+    Invoke-Aws -Arguments (@('cloudformation', 'create-stack') + $stackArgs) | Out-Null
+    Write-Output "Esperando creacion del stack..."
+    $wait = Invoke-Aws -Arguments @('cloudformation', 'wait', 'stack-create-complete', '--stack-name', $StackName, '--region', $Region) -AllowFailure
+    if ($wait.ExitCode -ne 0) { throw "La creacion del stack no termino bien (revisar eventos en CloudFormation; si queda en ROLLBACK_COMPLETE, eliminarlo con cleanup-infra.ps1).`n$($wait.Error)" }
+  }
+
+  # Obtener outputs
+  Write-Output "=== Stack desplegado ==="
+  $outputs = (Invoke-Aws -Arguments @('cloudformation', 'describe-stacks', '--stack-name', $StackName, '--region', $Region, '--query', 'Stacks[0].Outputs', '--output', 'json')).Output | ConvertFrom-Json
+  foreach ($output in $outputs) {
+    Write-Output "$($output.Description): $($output.Value)"
+  }
+  $apiEndpoint = $outputs | Where-Object { $_.OutputKey -eq 'ApiEndpoint' } | Select-Object -ExpandProperty Value
+} finally {
+  Remove-Item -LiteralPath $templateFile -Force -ErrorAction SilentlyContinue
 }
-
-# Primero necesitamos subir el código Lambda a S3
-Write-Output "=== Empacando código Lambda ==="
-
-$rootDir = Split-Path -Parent $PSScriptRoot
-$distDir = Join-Path $rootDir "dist"
-$stageDir = Join-Path $distDir "package"
-$zipPath = Join-Path $distDir "lambda.zip"
-
-if (Test-Path $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
-if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
-New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
-
-# Copiar archivos
-Copy-Item -Path (Join-Path $rootDir "src") -Destination (Join-Path $stageDir "src") -Recurse
-Copy-Item -Path (Join-Path $rootDir "package.json") -Destination (Join-Path $stageDir "package.json")
-Copy-Item -Path (Join-Path $rootDir "node_modules") -Destination (Join-Path $stageDir "node_modules") -Recurse
-
-# Crear zip
-Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal
-$zipSize = [math]::Round((Get-Item $zipPath).Length / 1MB, 2)
-Write-Output "✓ Paquete Lambda creado: $zipPath ($zipSize MB)"
-
-# Bucket S3 para código Lambda
-$bucketName = "$((aws sts get-caller-identity --query Account --output text).Trim())-lambda-code-$Region"
-Write-Output "Usando bucket S3: $bucketName"
-
-# Verificar/Crear bucket
-try {
-  aws s3api head-bucket --bucket $bucketName --region $Region 2>$null
-  Write-Output "✓ Bucket S3 existe"
-} catch {
-  Write-Output "Creando bucket S3..."
-  aws s3api create-bucket --bucket $bucketName --region $Region --create-bucket-configuration LocationConstraint=$Region
-}
-
-# Subir código
-Write-Output "Subiendo código Lambda a S3..."
-aws s3 cp $zipPath "s3://$bucketName/triaje-api/lambda.zip" --region $Region
-
-if ($stackExists) {
-  Write-Output "Actualizando stack existente..."
-  aws cloudformation update-stack `
-    --stack-name $StackName `
-    --template-body file://$templateFile `
-    --parameters ParameterKey=BedrockModelId,ParameterValue=$BedrockModelId `
-    --capabilities CAPABILITY_IAM `
-    --region $Region `
-    --no-cli-pager
-  
-  Write-Output "Esperando actualización del stack..."
-  aws cloudformation wait stack-update-complete --stack-name $StackName --region $Region
-} else {
-  Write-Output "Creando nuevo stack..."
-  aws cloudformation create-stack `
-    --stack-name $StackName `
-    --template-body file://$templateFile `
-    --parameters ParameterKey=BedrockModelId,ParameterValue=$BedrockModelId `
-    --capabilities CAPABILITY_IAM `
-    --region $Region `
-    --no-cli-pager
-  
-  Write-Output "Esperando creación del stack..."
-  aws cloudformation wait stack-create-complete --stack-name $StackName --region $Region
-}
-
-# Obtener outputs
-Write-Output "=== Stack desplegado exitosamente ==="
-$outputs = aws cloudformation describe-stacks --stack-name $StackName --region $Region --query "Stacks[0].Outputs" --output json | ConvertFrom-Json
-
-foreach ($output in $outputs) {
-  Write-Output "$($output.Description): $($output.Value)"
-}
-
-# Limpiar
-Remove-Item -Path $templateFile -Force
 
 Write-Output ""
-Write-Output "=== Próximos pasos ==="
-Write-Output "1. Verificar en AWS Console > Bedrock que el modelo '$BedrockModelId' está disponible"
+Write-Output "=== Proximos pasos ==="
+Write-Output "1. Verificar en AWS Console > Bedrock que el modelo '$BedrockModelId' esta disponible"
 Write-Output "2. Probar la API con:"
-Write-Output "   curl -X GET $($outputs | Where-Object {$_.OutputKey -eq 'ApiEndpoint'} | Select-Object -ExpandProperty Value)health"
-Write-Output "3. Documentar el endpoint para el frontend"
+Write-Output "   curl -X GET ${apiEndpoint}health"
+Write-Output "3. Construir el frontend: VITE_API_MODE=real y VITE_API_BASE_URL=$apiEndpoint (npm run build en frontend/)"

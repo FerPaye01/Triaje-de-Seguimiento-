@@ -113,6 +113,8 @@ Contrato completo en [`docs/api-contract.md`](docs/api-contract.md).
 
 > Los scripts crean y modifican recursos AWS con costo. **Su ejecución requiere la autorización del propietario de la cuenta.** Antes de ejecutarlos, revisar [`docs/aws-audit.md`](docs/aws-audit.md).
 
+Requisitos de quien despliega: AWS CLI v2 y Node.js 22.12+ (con npm) **en el `PATH`**, Windows PowerShell 5.1 o PowerShell 7+, y `npm ci` ejecutado en la raíz. Los scripts (`scripts/common.ps1`) empaquetan la Lambda desde `package-lock.json` con `npm ci --omit=dev`, escriben el zip con separadores `/` y se detienen ante cualquier fallo de la AWS CLI. Si PowerShell bloquea los scripts, ejecutar con `powershell -ExecutionPolicy Bypass -File .\scripts\<script>.ps1 ...`.
+
 ### 1. Configurar AWS CLI
 ```powershell
 aws configure
@@ -131,7 +133,7 @@ En AWS Console > Bedrock > Model access, habilitar:
 ```powershell
 .\scripts\deploy-infra.ps1 -Region us-east-2
 ```
-Crea la tabla DynamoDB, el rol IAM, la Lambda, la HTTP API y un bucket S3 para el código. **No publica el frontend.**
+Crea la tabla DynamoDB, el rol IAM, la Lambda, la HTTP API y un bucket S3 para el código. **No publica el frontend.** Si el stack ya existía, actualizarlo **no** redespliega el código de la Lambda: ejecutar después el paso 4. Un stack en `ROLLBACK_COMPLETE` no se puede actualizar: eliminarlo con el paso 6 (borra también la tabla) y volver a crearlo.
 
 ### 4. Actualizar solo código Lambda (si la infra ya existe)
 ```powershell

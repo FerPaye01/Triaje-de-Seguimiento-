@@ -124,9 +124,8 @@ Ordenadas por impacto/costo. **Ninguna aplicada; requieren decisión y acción d
 - [ ] (todos) URL de la API no compartida públicamente.
 - [ ] (al cerrar) `cleanup-infra.ps1` ejecutado y recursos verificados como eliminados.
 
-> **Nota:** `scripts/deploy-infra.ps1` contiene una ruta de PATH embebida con un nombre de usuario
-> local (`C:\Users\Jagt\...AWSCLIV2`). No es un riesgo de seguridad, pero es frágil entre máquinas;
-> conviene que el dueño lo parametrice. Observación de código, no acción nuestra.
+> **Nota:** la ruta de PATH embebida con un nombre de usuario local (`C:\Users\Jagt\...AWSCLIV2`) que
+> tenían los scripts se eliminó en la preparación del PR (ver R-PATH).
 
 ---
 
@@ -173,8 +172,9 @@ Ordenadas por impacto/costo. **Ninguna aplicada; requieren decisión y acción d
 | R-FE | Sin hosting del frontend: el producto no es accesible para usuarios finales tras `deploy-infra.ps1` | Alta (bloqueante para demo pública) | Definir S3 + CloudFront (tareas 9.3 / 12.3) |
 | R-BUILD | ~~El build sin `VITE_API_MODE=real` publica datos simulados sin error visible~~ **Resuelto en la etapa 3:** `npm run build` exige API real con URL https y se detiene si falta; la demo con datos simulados requiere `npm run build:demo`. Verificado con `npm run test:build` (10 combinaciones) | Resuelto | Al publicar, comprobar igualmente la etiqueta "API real" |
 | R-EV | ~~`POST /events` acepta cualquier tipo de evento y `occurredAt` arbitrario desde cualquier cliente; se pueden falsear indicadores~~ **Resuelto en la etapa 2 (ADR-001):** la ruta se retiró y el backend genera los tres tipos con hora del servidor. Riesgo residual: sin autenticación, cualquiera que conozca la URL puede llamar `POST /cases/{caseId}/focus` y generar cambios de contexto reales para el usuario demo | Baja (residual; ver autenticación) | Autenticación y autorización por usuario antes de una publicación pública. Si el stack antiguo está desplegado, actualizarlo elimina la ruta `POST /events` (CloudFormation borra `EventsRoute` y crea `FocusRoute`) |
-| R-LAMBDA-PKG | `deploy-lambda.ps1` corre `npm ci --prefix` en un directorio sin `package-lock.json`, así que falla y cae a `npm install`: versiones no fijadas en el paquete de la Lambda | Media | Copiar `package-lock.json` al directorio de staging y usar `npm ci --omit=dev` |
-| R-PS | Los `try/catch` alrededor de comandos `aws` no detectan fallos de forma fiable (un comando nativo no lanza excepción; en Windows PowerShell 5.1 solo ocurre al redirigir stderr). En una cuenta nueva, la creación del bucket de código podría depender de la versión de PowerShell | Media | Comprobar `$LASTEXITCODE` tras cada comando `aws`; probar primero en una cuenta o región de prueba |
+| R-LAMBDA-PKG | ~~`deploy-lambda.ps1` corría `npm ci` sin `package-lock.json` y caía a `npm install`; `deploy-infra.ps1` copiaba el `node_modules` del desarrollador~~ **Corregido (preparación del PR):** ambos usan `New-LambdaPackage` (`scripts/common.ps1`): `src/` + `package.json` + `package-lock.json` y `npm ci --omit=dev`; sin lockfile o si `npm ci` falla, el script se detiene | Corregido, verificación local pendiente | — |
+| R-PS | ~~Los `try/catch` alrededor de comandos `aws` no detectaban fallos (un `create-stack` o `wait` fallido terminaba con "✓ … exitosamente")~~ **Corregido:** todos los comandos `aws` pasan por `Invoke-Aws`, que decide por `$LASTEXITCODE`; los casos esperados ("no existe", "sin cambios", 404 del bucket) se tratan de forma explícita. También: `create-bucket` en `us-east-1`, stacks en `ROLLBACK_COMPLETE` o con operación en curso | Corregido, verificación local pendiente | Probar en una cuenta de prueba |
+| R-ZIP | `Compress-Archive` de Windows PowerShell 5.1 escribe las rutas del zip con `\` (comprobado localmente: `src\modules\a.js`). En Lambda (Linux) el handler `src/handler.handler` no se encontraría (`Runtime.ImportModuleError`) | Alta (bloqueante para desplegar desde Windows PowerShell 5.1) | **Corregido:** `New-ZipFromDirectory` escribe las entradas con `/` |
 | R-DATA | `cleanup-infra.ps1` borra el stack y, con él, la tabla DynamoDB (sin `DeletionPolicy`): los datos se pierden | Baja (intencional post-demo) | Exportar datos si se necesitan antes de limpiar |
 | C3 | Logs sin retención | Baja | Retención de 7 días en el log group |
 | R-TS | TypeScript del frontend sin `strict` | Baja | Activarlo fuera de esta entrega |
@@ -182,7 +182,9 @@ Ordenadas por impacto/costo. **Ninguna aplicada; requieren decisión y acción d
 | R-AUTH | Sin autenticación: identidad demo compartida; cualquiera con la URL lee y modifica todos los casos y genera cambios de contexto | Alta (bloqueante para publicación pública) | Autorizador JWT y `userId` del token (ver `docs/identity.md`) |
 | R-DDB | Condiciones, transacciones e intercalado real sin verificar contra DynamoDB (Local ni real) | Media | Ejecutar la suite de contrato con DynamoDB Local y el recorrido en una cuenta de prueba (ver `docs/store-guarantees.md`) |
 | R-LOGS | Permisos de logs sobre `Resource: '*'` | Baja | Acotar al ARN del log group de la Lambda |
-| R-PATH | Los scripts PowerShell añaden al `PATH` una ruta de AWS CLI de un equipo concreto (`C:\Users\Jagt\...`) | Baja | Parametrizar o quitar; requiere la AWS CLI en el `PATH` |
+| R-PATH | ~~Los scripts PowerShell añadían al `PATH` una ruta de AWS CLI de un equipo concreto (`C:\Users\Jagt\...`)~~ **Corregido:** se eliminó; los scripts comprueban que `aws` y `npm` estén en el `PATH` y, si no, indican cómo instalarlos | Corregido | — |
+| R-TEMPLATE-ENC | El template de `deploy-infra.ps1` contiene acentos y el archivo es UTF-8 sin BOM: ejecutado con Windows PowerShell 5.1 (que lo lee como ANSI), las descripciones del stack y de la Lambda se verían como "AnalÃ­tica". No afecta al funcionamiento (el parser de PS 5.1 no da errores) | Baja (cosmético) | Si molesta, quitar los acentos de las descripciones del template; no se tocó para no modificar la infraestructura |
+| R-CODE-UPDATE | Actualizar un stack existente no redespliega el código de la Lambda (misma clave S3) | Media (procedimiento) | Documentado: tras `deploy-infra.ps1` sobre un stack existente, ejecutar `deploy-lambda.ps1`; el script lo avisa |
 
 No se estiman costos en dólares: no se verificaron tarifas vigentes de Nova 2 Lite ni volúmenes esperados.
 
