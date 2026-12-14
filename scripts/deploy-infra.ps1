@@ -35,15 +35,15 @@ try {
   Write-Warning "No se pudo verificar perfiles de inferencia Bedrock: $($_.Exception.Message)"
 }
 
-# Crear CloudFormation template
-$template = @"
+# Crear CloudFormation template (here-string literal para evitar expansión de variables de PowerShell)
+$template = @'
 AWSTemplateFormatVersion: '2010-09-09'
 Description: 'Infraestructura para Triaje y Analítica Operativa - Lambda monolito'
 
 Parameters:
   BedrockModelId:
     Type: String
-    Default: '$BedrockModelId'
+    Default: 'us.amazon.nova-2-lite-v1:0'
     Description: ID del modelo o perfil de inferencia Bedrock a usar
 
 Resources:
@@ -95,7 +95,6 @@ Resources:
                   - dynamodb:GetItem
                   - dynamodb:Query
                   - dynamodb:UpdateItem
-                  - dynamodb:TransactWriteItems
                 Resource: !Sub 'arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/triage_app'
               - Effect: Allow
                 Action:
@@ -111,7 +110,7 @@ Resources:
     Properties:
       FunctionName: triage-api
       Description: 'Monolito ligero para Triaje y Analítica Operativa'
-      Runtime: nodejs20.x
+      Runtime: nodejs22.x
       Handler: src/handler.handler
       MemorySize: 512
       Timeout: 30
@@ -120,7 +119,6 @@ Resources:
         Variables:
           TABLE_NAME: triage_app
           BEDROCK_MODEL_ID: !Ref BedrockModelId
-          AWS_REGION: !Ref AWS::Region
           STALLED_THRESHOLD_MINUTES: '20'
           DISPLAY_TIMEZONE: 'America/Bogota'
           DEMO_USER_ID: 'demo-user-001'
@@ -243,7 +241,7 @@ Outputs:
   DynamoDBTableName:
     Description: 'Nombre de la tabla DynamoDB'
     Value: !Ref TriageTable
-"@
+'@
 
 $templateFile = "$env:TEMP\triaje-cf-template-$(Get-Date -Format 'yyyyMMddHHmmss').yaml"
 $template | Out-File -FilePath $templateFile -Encoding UTF8
